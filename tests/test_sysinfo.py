@@ -156,6 +156,30 @@ def test_app_log(tmp_path, monkeypatch):
     assert sysinfo.read_tail(None) == "" and sysinfo.read_tail(str(tmp_path / "missing")) == ""
 
 
+def test_read_tail_normalises_crlf(tmp_path):
+    """Windows writes text files with CRLF (Python's log, C stdio's capture file); the tail
+    is LF text counted after normalisation, on every platform."""
+    p = tmp_path / "crlf.txt"
+    body = "".join(f"line {i} äö\r\n" for i in range(3000)) + "malloc(1600136448) failed in CVHFallocate_JKArray\r\nend\rlast"
+    p.write_bytes(body.encode("utf-8"))
+    want = body.replace("\r\n", "\n").replace("\r", "\n")
+    for limit in (1, 5, 37, 4000, 20000, 200000):
+        assert sysinfo.read_tail(str(p), limit) == want[-limit:]
+    assert "\r" not in sysinfo.read_tail(str(p), 4000)
+    assert sysinfo.allocation_failure(sysinfo.read_tail(str(p), 4000)) == "jk"
+    # a chunk boundary inside a 4-byte UTF-8 character never leaks a replacement character
+    q = tmp_path / "wide.txt"
+    q.write_bytes(("😀\r\n" * 5000).encode("utf-8"))
+    assert sysinfo.read_tail(str(q), 101) == ("😀\n" * 51)[-101:]
+    assert sysinfo.read_tail(str(p), 0) == ""
+
+
+def test_format_memory_has_no_stray_comma():
+    s = sysinfo.format_memory({"total_mb": 1, "available_mb": 2, "memory_load_percent": 3,
+                               "source": "GlobalMemoryStatusEx", "time": "t"})
+    assert s == "total 1 MB, available 2 MB, load 3 % (GlobalMemoryStatusEx, t)"
+
+
 def test_app_log_line(tmp_path, monkeypatch):
     monkeypatch.setenv(sysinfo.LOG_DIR_ENV, str(tmp_path))
     p = sysinfo.append_log_line("app start: OrbiTUS 0.2.4, pid 1")

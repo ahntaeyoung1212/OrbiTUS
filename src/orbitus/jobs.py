@@ -67,57 +67,215 @@ _worker_conn = None                           # the worker's end of the pipe (te
 _send_lock = threading.Lock()
 
 
-def _reopen_c_streams_windows(path):
-    """Windows: point the UCRT's stdout / stderr FILE streams at ``path``.
+# C runtime instances whose stdout / stderr the capture re-points (Windows). A DLL that
+# writes with fprintf(stderr, ...) uses the streams of the C runtime it is linked to.
+# PySCF's DLLs (libcvhf, libgomp, its libopenblas) and python312.dll all import the
+# api-ms-win-crt-* API set, i.e. one UCRT instance; a PyInstaller bundle also ships an
+# app-local _internal\ucrtbase.dll, and loading a runtime BY NAME (the old
+# ctypes.CDLL("ucrtbase")) can create a second instance with its own FILE and fd tables
+# and re-point the wrong one. So the instances are taken only from the module list,
+# by handle; nothing here loads a C runtime by name.
+#
+# Conservative rules (this runs in every Windows worker):
+# - only UCRT instances are re-pointed; msvcrt.dll (no library of ours writes through
+#   it) is listed as present, not touched;
+# - a stream is re-opened only when it has no descriptor (_fileno < 0, the windowed
+#   app): _wfreopen closes the stream's fd and its OS handle, and after os.dup2 another
+#   instance may still hold a handle value that now belongs to something else;
+# - every call into an instance runs under a per-thread no-op invalid-parameter
+#   handler of that instance (restored afterwards); without that setter
+#   _get_osfhandle is not called at all;
+# - never in safe mode (a retry must not run the same native code again).
+CRT_MODULE_NAMES = ("ucrtbase.dll", "ucrtbased.dll", "msvcrt.dll")
+UCRT_MODULE_NAMES = ("ucrtbase.dll", "ucrtbased.dll")
+_IONBF = 0x0004                 # stdio.h (UCRT)
+_capture_path = None
+_crt_handled = {}               # module handle (int) -> note, so no instance is handled twice
+_iph_keepalive = []
 
-    In the windowed frozen app the UCRT gives these streams the "no console" fd
-    (-2); os.dup2 re-points fds 1 / 2 but not the streams, so fprintf(stderr, ...)
-    from UCRT-linked DLLs (PySCF's) would be lost. Only streams whose fd is not
-    already 1 / 2 are reopened. Best effort; returns a list of notes."""
+
+def crt_instances(modules, handled=()):
+    """[(handle, path)] of the C runtime modules in ``modules`` ([(handle, path)]) that
+    are not in ``handled`` (pure; the base name is compared case-insensitively)."""
+    import ntpath
+    out = []
+    for handle, path in modules:
+        if handle in handled:
+            continue
+        if ntpath.basename(str(path)).lower() in CRT_MODULE_NAMES:
+            out.append((handle, path))
+    return out
+
+
+def stream_decision(fd, osf, capture_handle):
+    """What to do with one stream (pure): 'reopen' (no descriptor), 'capture' (its OS
+    handle is already the capture file), 'other' (open on another handle) or
+    'unchecked' (open, handle not checked)."""
+    if fd is None or fd < 0:
+        return "reopen"
+    if osf is None or capture_handle is None:
+        return "unchecked"
+    return "capture" if osf == capture_handle else "other"
+
+
+def format_crt_notes(stage, entries):
+    """One header line: '<stage>: <path>: <note>; <path>: <note>' or '<stage>: none new'."""
+    if not entries:
+        return f"C runtimes {stage}: none new"
+    return f"C runtimes {stage}: " + "; ".join(f"{path}: {note}" for path, note in entries)
+
+
+def _loaded_modules():
+    """[(handle, full path)] of the modules loaded in this process (Windows)."""
     import ctypes
-    notes = []
-    ucrt = ctypes.CDLL("ucrtbase")
-    iob = ucrt.__acrt_iob_func
-    iob.argtypes = [ctypes.c_uint]
-    iob.restype = ctypes.c_void_p                     # FILE *
-    fileno = ucrt._fileno
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    k32.GetCurrentProcess.argtypes = []
+    k32.K32EnumProcessModules.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+                                          wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    k32.K32EnumProcessModules.restype = wintypes.BOOL
+    k32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR, wintypes.DWORD]
+    k32.GetModuleFileNameW.restype = wintypes.DWORD
+    proc = k32.GetCurrentProcess()
+    n = 512
+    for _ in range(4):
+        arr = (ctypes.c_void_p * n)()
+        needed = wintypes.DWORD(0)
+        if not k32.K32EnumProcessModules(proc, arr, ctypes.sizeof(arr), ctypes.byref(needed)):
+            raise OSError(f"K32EnumProcessModules failed ({ctypes.get_last_error()})")
+        count = needed.value // ctypes.sizeof(ctypes.c_void_p)
+        if count <= n:
+            break
+        n = count + 64
+    out = []
+    buf = ctypes.create_unicode_buffer(32768)
+    for h in arr[:min(count, n)]:
+        if not h:
+            continue
+        length = k32.GetModuleFileNameW(h, buf, len(buf))
+        out.append((int(h), buf.value[:length] if length else f"<module 0x{int(h):x}>"))
+    return out
+
+
+_STREAM_NOTES = {"capture": "already the capture file", "other": "kept (open on another handle)",
+                 "unchecked": "kept (open; handle not checked: no invalid-parameter handler setter)"}
+
+
+def _repoint_crt(handle, path, capture):
+    """Apply the rules above to the C runtime instance ``handle`` (already loaded; bound
+    by its handle, never loaded by name). Returns a note."""
+    import ntpath
+    if ntpath.basename(str(path)).lower() not in UCRT_MODULE_NAMES:
+        return "present, not re-pointed"
+    import ctypes
+    import msvcrt as py_msvcrt
+    lib = ctypes.CDLL(path, handle=handle)       # binds the loaded instance; loads nothing
+    IPH = ctypes.CFUNCTYPE(None, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                           ctypes.c_uint, ctypes.c_size_t)
+    quiet = IPH(lambda *a: None)
+    _iph_keepalive.append(quiet)     # never freed while an instance might still call it
+    try:
+        setter = lib._set_thread_local_invalid_parameter_handler
+        setter.argtypes = [IPH]
+        setter.restype = ctypes.c_void_p
+    except AttributeError:
+        setter = None
+    acrt = lib.__acrt_iob_func
+    acrt.argtypes = [ctypes.c_uint]
+    acrt.restype = ctypes.c_void_p
+    fileno = lib._fileno
     fileno.argtypes = [ctypes.c_void_p]
     fileno.restype = ctypes.c_int
-    wfreopen = ucrt._wfreopen
+    get_osf = lib._get_osfhandle
+    get_osf.argtypes = [ctypes.c_int]
+    get_osf.restype = ctypes.c_ssize_t
+    wfreopen = lib._wfreopen
     wfreopen.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p]
     wfreopen.restype = ctypes.c_void_p
-    setvbuf = ucrt.setvbuf
+    setvbuf = lib.setvbuf
     setvbuf.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_size_t]
     setvbuf.restype = ctypes.c_int
-    _IONBF = 0x0004                                   # UCRT value (stdio.h)
-    for idx in (1, 2):
-        stream = iob(idx)
-        if not stream:
-            notes.append(f"stream {idx}: none")
-            continue
-        fd = fileno(stream)
-        if fd == idx:
-            notes.append(f"stream {idx}: fd {fd}, kept")
-            continue
-        new = wfreopen(path, "a", stream)
-        if not new:
-            notes.append(f"stream {idx}: fd {fd}, _wfreopen failed")
-            continue
-        setvbuf(new, None, _IONBF, 0)
-        notes.append(f"stream {idx}: fd {fd} -> reopened (fd {fileno(new)})")
-    return notes
+    notes = []
+    old = setter(quiet) if setter is not None else None
+    try:
+        for idx in (1, 2):
+            try:
+                stream = acrt(idx)
+                if not stream:
+                    notes.append(f"stream {idx}: none")
+                    continue
+                fd = fileno(stream)
+                osf = None
+                if fd >= 0 and setter is not None:
+                    osf = get_osf(fd)
+                try:
+                    mine = py_msvcrt.get_osfhandle(idx)
+                except OSError:
+                    mine = None
+                what = stream_decision(fd, osf, mine)
+                if what != "reopen":
+                    notes.append(f"stream {idx}: fd {fd}, {_STREAM_NOTES[what]}")
+                    continue
+                new = wfreopen(capture, "a", stream)
+                if not new:
+                    notes.append(f"stream {idx}: fd {fd}, _wfreopen failed")
+                    continue
+                setvbuf(new, None, _IONBF, 0)
+                notes.append(f"stream {idx}: fd {fd} -> reopened (fd {fileno(new)})")
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"stream {idx}: {type(exc).__name__}: {exc}")
+    finally:
+        if setter is not None:
+            try:
+                setter(ctypes.cast(old, IPH) if old else IPH())
+            except Exception:  # noqa: BLE001
+                pass
+    if setter is None:
+        notes.append("no _set_thread_local_invalid_parameter_handler")
+    return ", ".join(notes)
 
 
-def _start_capture(path):
+def _capture_crt_streams(stage):
+    """Windows: re-point stdout / stderr of every C runtime instance loaded now and not
+    handled before; returns the header line. Never raises."""
+    if sys.platform != "win32" or not _capture_path:
+        return None
+    try:
+        new = crt_instances(_loaded_modules(), _crt_handled)
+    except Exception as exc:  # noqa: BLE001
+        return f"C runtimes {stage}: module list failed ({type(exc).__name__}: {exc})"
+    entries = []
+    for handle, path in new:
+        try:
+            note = _repoint_crt(handle, path, _capture_path)
+        except Exception as exc:  # noqa: BLE001
+            note = f"failed ({type(exc).__name__}: {exc})"
+        _crt_handled[handle] = note
+        entries.append((path, note))
+    return format_crt_notes(stage, entries)
+
+
+def _note_to_capture(line):
+    """Append a bracketed line to the capture file (after the start, e.g. later C runtimes)."""
+    if _capture_file is None or not line:
+        return
+    try:
+        _capture_file.write(f"[OrbiTUS worker: {line}]\n".encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _start_capture(path, safe=False):
     """Send fd 1 / fd 2 of this process to ``path`` and enable faulthandler on it.
 
     Best effort, never raises. In the frozen windowed Windows app fd 1 / 2 may not
     exist; os.dup2 creates them, SetStdHandle points the Win32 standard handles at
-    the file, and the UCRT's stdout / stderr streams are reopened onto it
-    (_reopen_c_streams_windows). Python-level sys.stdout / sys.stderr are replaced
+    the file, and the stdout / stderr streams of every C runtime instance loaded so
+    far are reopened onto it (_capture_crt_streams; again after PySCF is loaded). Python-level sys.stdout / sys.stderr are replaced
     only when they are missing or os.devnull (the frozen launcher's placeholder in
     a worker); a real stream already writes to fd 1 / 2 and so ends up in the file."""
-    global _capture_file
+    global _capture_file, _capture_path
     if not path:
         return False
     try:
@@ -125,6 +283,7 @@ def _start_capture(path):
     except Exception:  # noqa: BLE001
         return False
     _capture_file = f
+    _capture_path = path
     notes = []
     for target in (1, 2):
         try:
@@ -145,10 +304,12 @@ def _start_capture(path):
                     notes.append(f"SetStdHandle {fd}: {exc}")
         except Exception as exc:  # noqa: BLE001
             notes.append(f"SetStdHandle: {exc}")
-        try:
-            notes += _reopen_c_streams_windows(path)
-        except Exception as exc:  # noqa: BLE001
-            notes.append(f"C streams: {type(exc).__name__}: {exc}")
+        if safe:
+            notes.append("C runtimes: not re-pointed in safe mode")
+        else:
+            line = _capture_crt_streams("at start")
+            if line:
+                notes.append(line)
     for name, fd in (("stdout", 1), ("stderr", 2)):
         try:
             cur = getattr(sys, name)
@@ -211,7 +372,7 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
     global _worker_conn
     _worker_conn = conn
     options = options or {}
-    _start_capture(options.get("capture"))
+    _start_capture(options.get("capture"), bool(options.get("safe_mode")))
     t0 = time.perf_counter()
     try:
         info = _apply_worker_env(bool(options.get("safe_mode")))
@@ -255,6 +416,15 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
             _send(conn, ("result", out))
             return
         from .engine import calc, modiagram, symmetry
+        if sys.platform == "win32" and _capture_path and not options.get("safe_mode"):
+            # PySCF's DLLs load with pyscf.scf (libcvhf through scf._vhf); handle any C
+            # runtime instance that appeared since the start of the capture. An import
+            # error here is only noted: the job imports PySCF again and reports it normally.
+            try:
+                import pyscf.scf  # noqa: F401
+            except BaseException as exc:  # noqa: BLE001
+                _note_to_capture(f"PySCF preload failed: {type(exc).__name__}: {exc}")
+            _note_to_capture(_capture_crt_streams("after loading PySCF"))
         symbols = payload["symbols"]
         coords = payload["coords"]
         settings = payload["settings"]

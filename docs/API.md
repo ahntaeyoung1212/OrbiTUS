@@ -893,12 +893,34 @@ reaches the worker as pickled bytes and is unpickled only afterwards, so a numpy
 array in it cannot load OpenBLAS early):
 
 1. fd 1 / fd 2 go to `worker-output-N.txt` in the job's scratch folder, with
-   `faulthandler` (all threads). On Windows also `SetStdHandle`, and the UCRT's
-   `stdout` / `stderr` FILE streams are reopened onto the file when their fd is
-   not 1 / 2 (the windowed app), so `fprintf(stderr, …)` of PySCF's DLLs is kept.
-   Not captured: anything a process writes before this point (a failure while
-   multiprocessing starts the worker), and output of a native library that uses
-   its own, separate C runtime.
+   `faulthandler` (all threads). On Windows also `SetStdHandle`, and the C runtime
+   instances loaded in the worker are found with `K32EnumProcessModules` and used
+   only through their module handle (no C runtime is ever loaded by name: that can
+   load the bundle's own `_internal\ucrtbase.dll` as a second instance). For each UCRT
+   instance (`ucrtbase.dll`, `ucrtbased.dll`) a `stdout` / `stderr` stream is reopened
+   onto the file (`_wfreopen`, then `setvbuf` unbuffered) **only when it has no
+   descriptor** (`_fileno` < 0, the windowed app). A stream that has a descriptor is
+   never reopened, because `_wfreopen` would close that descriptor's OS handle, whose
+   value may by now belong to something else: it is noted as `already the capture
+   file` (its OS handle is Python's fd 1 / 2 handle) or `kept (open on another
+   handle)`. Every call into an instance runs under its per-thread no-op
+   invalid-parameter handler (restored afterwards); without that setter
+   `_get_osfhandle` is not called. `msvcrt.dll` is listed (`present, not
+   re-pointed`) and not touched: no library of OrbiTUS writes through it (PySCF's DLLs
+   and `python312.dll` import the `api-ms-win-crt-*` set, i.e. the UCRT). This is done
+   when the capture starts and again after `pyscf.scf` is imported (its DLLs load
+   then; an import error there is only noted, the job reports it in the normal way);
+   no instance is handled twice. The capture file's first lines say, per instance, its
+   full path and what happened (`[OrbiTUS worker pid …; C runtimes at start: <path>:
+   stream 1: fd -2 -> reopened (fd 3), …]`, `[OrbiTUS worker: C runtimes after
+   loading PySCF: …]`), so that `fprintf(stderr, …)` of PySCF's DLLs
+   is kept in the windowed app and the report shows which runtimes exist. **A safe-mode worker
+   never re-points C runtimes** (header: `C runtimes: not re-pointed in safe mode`;
+   fd 1 / 2, `SetStdHandle` and `faulthandler` stay), so that the automatic retry
+   never runs this native code again. Not
+   captured: anything a process writes before this point (a failure while
+   multiprocessing starts the worker). The tail shown in reports is read as UTF-8
+   with CRLF / CR turned into LF.
 2. Threads (9.4) and PySCF's memory limit are set in the environment.
 3. The first event is a `log` with a `worker` field. On Windows and Linux, and in
    safe mode everywhere, it is the Japanese thread line, e.g.
@@ -916,8 +938,7 @@ array in it cannot load OpenBLAS early):
    available commit … MiB, …`) and the stage 「計算の準備中…」. In self-test mode
    the app also writes `[<job> <kind>] worker plan: attempt=… commit_available_mb=…
    available_mb=… omp_threads=… thread_source=… max_memory_mb=… safe_mode=… cpus=…`
-   to the self-test's `server.log` (the Windows CI checks there that the workers saw
-   the 6000 MiB commit limit).
+   to the self-test's `server.log` (printed by the Windows CI for information).
 
 ### 9.3 A worker that dies without an answer
 
@@ -1001,9 +1022,13 @@ commit), the platform and the tail of the captured output.
   not a positive count (never left to the library default, which starts one thread
   per logical CPU):
   `clamp(floor((avail_commit - 2.0 GiB) / 3.3 GiB), 1, min(4, max(1, cpus // 2)))`
-  with `avail_commit` = `ullAvailPageFile` (inside a Job Object it follows the job's
-  limit); 2 (at most the cap) when it cannot be read (`sysinfo.commit_threads`).
-  4 is the only thread count that has run on Windows so far (the CI runner).
+  with `avail_commit` = `ullAvailPageFile` (the system's figure: a Job Object's
+  per-process memory limit is not reflected; on the CI runner a worker inside a
+  6000 MiB job reported about 15 600 MiB, measured 2026-12-16); 2 (at most the cap)
+  when it cannot be read (`sysinfo.commit_threads`).
+  On the CI runner (4 logical CPUs) the plan gives 2 threads; PySCF's gradient has
+  run there with 1, 2, 4 and 16 threads (the memory probe), about 3.24 GiB of commit
+  per thread.
 - Safe mode: `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`,
   `NUMEXPR_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS` = 1 in the worker (the mode is an
   argument of the worker entry point; the app's own environment is not changed).

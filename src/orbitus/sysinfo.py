@@ -5,8 +5,9 @@ a helper that cannot find a figure returns None, so that diagnostics can never
 break a job.
 
 - ``memory_snapshot()``: physical memory (total / available) and, on Windows,
-  the commit limit and the commit still available (GlobalMemoryStatusEx; inside a
-  Job Object with a memory limit these follow the job's limit).
+  the commit limit and the commit still available (GlobalMemoryStatusEx: the
+  system's figures; a Job Object's per-process memory limit is NOT reflected,
+  measured on the GitHub runner on 2026-12-16).
   macOS "available" is ``kern.memorystatus_level`` (the percentage of memory the
   kernel counts as available, the figure behind memory_pressure) x hw.memsize,
   read with sysctlbyname; ``free_mb`` is vm.page_free_count x hw.pagesize.
@@ -44,8 +45,9 @@ def _windows_memory_status():
     m.dwLength = ctypes.sizeof(_MemoryStatusEx)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
         return None
-    # ullTotalPageFile / ullAvailPageFile: the commit limit of the system or of this process
-    # (a Job Object limit), whichever is smaller, and the commit this process can still make
+    # ullTotalPageFile / ullAvailPageFile: the system's commit limit and the commit still
+    # available. A Job Object's per-process memory limit does not show here (measured on
+    # the GitHub runner on 2026-12-16: about 15 600 MiB "available" inside a 6000 MiB job).
     return {"total_mb": m.ullTotalPhys // MB, "available_mb": m.ullAvailPhys // MB,
             "commit_limit_mb": m.ullTotalPageFile // MB, "commit_available_mb": m.ullAvailPageFile // MB,
             "memory_load_percent": int(m.dwMemoryLoad), "source": "GlobalMemoryStatusEx"}
@@ -145,8 +147,7 @@ def format_memory(snap):
         parts.append(f"load {snap['memory_load_percent']} %")
     if "error" in snap:
         parts.append(f"error {snap['error']}")
-    parts.append(f"({snap.get('source', '?')}, {snap.get('time', '?')})")
-    return ", ".join(parts)
+    return ", ".join(parts) + f" ({snap.get('source', '?')}, {snap.get('time', '?')})"
 
 
 # ------------------------------------------------------- PySCF memory limit
@@ -199,8 +200,10 @@ def pyscf_memory_limit_mb(safe=False, available_mb="auto"):
 # reserve that memory; on Windows the heap commits it at once against the commit limit
 # (RAM + page file), so a 16-thread laptop asked for ~51 GB and PySCF called exit(1).
 # The worker therefore sizes OMP_NUM_THREADS (when it is the app's default) from the
-# commit available when it starts. THREAD_CAP 4 is the only thread count that has run
-# on Windows so far (the 4-vCPU GitHub runner).
+# commit available when it starts. Measured on the 4-vCPU GitHub runner (2026-12-16,
+# methane / STO-3G gradient): peak commit 3650 MiB with 1 thread, 6965 MiB with 2, i.e.
+# 3.24 GiB per thread; the gradient ran with 1, 2, 4 and 16 threads there. The
+# available commit is the system's: a Job Object's per-process limit is not seen.
 JK_GIB_PER_THREAD = 3.3          # 3.2 GB buffer + PySCF's OpenBLAS buffers per thread
 COMMIT_RESERVE_GIB = 2.0         # the rest of the worker (Python, numpy, PySCF, integrals)
 THREAD_CAP = 4
@@ -506,16 +509,27 @@ def append_log_line(text):
 
 
 def read_tail(path, limit=4000):
-    """The last ``limit`` characters of a text file (decoded with errors="replace"), or ''."""
-    if not path:
+    """The last ``limit`` characters of a text file, or ''. Decoded as UTF-8 (errors=
+    "replace") with CRLF and lone CR normalised to LF, counted after that: on Windows
+    Python and C stdio write text files (the app log, the worker's capture file) with
+    CRLF. Reads backwards in growing chunks until it has enough characters."""
+    if not path or limit <= 0:
         return ""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
-            f.seek(max(0, size - 4 * limit))
-            data = f.read()
-        text = data.decode("utf-8", errors="replace")
+            want = 4 * limit + 8
+            while True:
+                start = max(0, size - want)
+                f.seek(start)
+                data = f.read(size - start)
+                text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+                # a cut inside a UTF-8 sequence gives up to 3 replacement characters at the
+                # start: keep a margin so that they are never part of the answer
+                if start == 0 or len(text) >= limit + 4:
+                    break
+                want *= 2
         return text[-limit:]
     except Exception:  # noqa: BLE001
         return ""

@@ -12,9 +12,9 @@ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE is set too: this script holds the only handle
 job (not inheritable), so when it ends or is killed (a time-out of the caller, the end
 of the CI step), every process still in the job (the app, its workers, WebView2) is
 killed with it and nothing keeps the caller's pipes open.
-GlobalMemoryStatusEx inside the job reports the smaller of the system's and the
-process's commit limit (ullTotalPageFile / ullAvailPageFile), so the app's own
-sizing sees the limit too.
+GlobalMemoryStatusEx inside the job does NOT report the per-process limit (measured
+on the GitHub runner on 2026-12-16: about 15 600 MiB available inside a 6000 MiB job),
+so the app's thread plan does not see it: the limit only makes a malloc fail.
 
 ctypes only. The structures below are defined without importing anything
 Windows-specific, so tests/test_winjob_structs.py checks their x64 layout on any

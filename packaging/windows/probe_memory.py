@@ -11,16 +11,20 @@ the app's own handling of a worker that dies for lack of commit.
    prints JSON with PeakPagefileUsage / PrivateUsage (K32GetProcessMemoryInfo),
    ullAvailPageFile / ullTotalPageFile (GlobalMemoryStatusEx) and the wall time;
    its fd 2 goes to a file, whose tail the parent keeps with the exit code.
-2. End to end through the app's own JobManager (orbitus.jobs) under the 6000 MiB
-   limit, a structure relaxation of methane / STO-3G:
-   (a) OMP_NUM_THREADS=8 set as by the user (the app must not resize it). Four named
+2. End to end through the app's own JobManager (orbitus.jobs), a structure
+   relaxation of methane / STO-3G:
+   (a) under the 6000 MiB limit, OMP_NUM_THREADS=8 set as by the user (the app must not resize it). Four named
        checks: "attempt 1 died with exit code 1", "retry in safe mode succeeded",
        "native text captured (allocation failure)", "the text names
        CVHFallocate_JKArray". 8, not 16: PySCF's OpenMP-built OpenBLAS commits about
        128 MiB per thread when it loads, and 16 threads would bring that load-time
        commit closer to the limit than the first J/K malloc (the matrix keeps 16).
-   (b) app defaults: attempt 1 must succeed, with the thread count the worker chose
-       from the available commit (sysinfo.commit_threads).
+   (b) WITHOUT the limit, app defaults: attempt 1 must succeed, with the thread count
+       the plan gives for the available commit the worker reported
+       (sysinfo.commit_threads). Not under the limit: GlobalMemoryStatusEx does not see
+       a Job Object's per-process limit (measured on the runner on 2026-12-16: about
+       15 600 MiB "available" inside a 6000 MiB job), so the plan chose 2 threads there
+       and the gradient died; that tests the job limit, not the plan.
    These children run under pythonw.exe when it exists, so that the worker is a
    windowless process as in the frozen app (the UCRT's stdout / stderr streams have
    no valid fd there; this checks that jobs._start_capture still captures PySCF's
@@ -263,8 +267,9 @@ def child_e2e(case, out):
 def run_e2e(case, out):
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     exe = pyw if os.path.exists(pyw) else sys.executable
-    cmd = [sys.executable, os.path.join(HERE, "run_with_commit_limit.py"), "--limit-mb", str(LIMIT_MB), "--",
-           exe, os.path.abspath(__file__), "--e2e", case, "--out", out]
+    cmd = [exe, os.path.abspath(__file__), "--e2e", case, "--out", out]
+    if case == "a":                      # (b) runs without the limit, see the docstring
+        cmd = [sys.executable, os.path.join(HERE, "run_with_commit_limit.py"), "--limit-mb", str(LIMIT_MB), "--"] + cmd
     path = os.path.join(out, f"e2e-{case}.json")
     if os.path.exists(path):
         os.remove(path)
@@ -278,14 +283,12 @@ def run_e2e(case, out):
     except (OSError, ValueError) as exc:
         res = {"case": case, "exception": f"no result file ({exc})"}
     res["windowed"] = exe.lower().endswith("pythonw.exe")
-    # the worker's capture header says what happened to the UCRT streams (jobs._start_capture)
-    note = ""
-    for d in res.get("deaths") or []:
-        for line in d["text"].splitlines():
-            if line.startswith("[OrbiTUS worker pid"):
-                note = line
-                break
-    res["capture_header"] = note
+    # the worker's capture header lines say which C runtime instances exist and what
+    # happened to their streams (jobs._start_capture, jobs._capture_crt_streams)
+    notes = []
+    for d in (res.get("deaths") or [])[:1]:
+        notes = [line for line in d["text"].splitlines() if line.startswith("[OrbiTUS worker")]
+    res["capture_header"] = " ".join(notes)
     res["wrapper"] = wrapper
     res["wrapper_exit_code"] = code
     res["wall_s"] = wall
@@ -357,7 +360,7 @@ def main(argv=None):
 
     t_probe = time.time()
     # end to end first: these set the exit code
-    e2e = ["", "### End to end through the app (JobManager, structure relaxation of methane, "
+    e2e = ["", "### End to end through the app (JobManager, structure relaxation of methane; (a) under "
                f"{LIMIT_MB} MiB per process)", "",
            "| case | check | result | detail |", "|---|---|---|---|"]
     ok_all = True
@@ -369,14 +372,15 @@ def main(argv=None):
             json.dump(dict(res, ok=ok, checks=checks), f, indent=1, default=str)
         deaths = res.get("deaths") or []
         info = res.get("worker_info") or {}
-        label = f"a: OMP_NUM_THREADS={E2E_USER_OMP} by the user" if case == "a" else "b: app defaults"
+        label = (f"a: OMP_NUM_THREADS={E2E_USER_OMP} by the user, {LIMIT_MB} MiB limit" if case == "a"
+                 else "b: app defaults, no limit")
         for name, passed, detail in checks:
             e2e.append(f"| {label} | {name} | {'ok' if passed else 'FAILED'} | {str(detail).replace('|', '/')[:200]} |")
         e2e.append(f"| {label} | (figures) | {'ok' if ok else 'FAILED'} | windowed worker {res.get('windowed')}, "
                    f"last worker {info.get('omp_threads')} threads ({info.get('thread_source')}), avail. commit "
                    f"{info.get('commit_available_mb')} MiB, {res.get('wall_s')} s |")
         if res.get("capture_header"):
-            e2e.append(f"| {label} | capture | | {res['capture_header'][:200].replace('|', '/')} |")
+            e2e.append(f"| {label} | capture | | {res['capture_header'][:1200].replace('|', '/')} |")
         print(f"e2e case {case}: {'ok' if ok else 'FAILED'} in {res.get('wall_s')} s", flush=True)
         for name, passed, detail in checks:
             print(f"  [{'ok' if passed else 'FAILED'}] {name}: {detail}", flush=True)

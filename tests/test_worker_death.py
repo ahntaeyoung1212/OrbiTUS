@@ -521,3 +521,111 @@ def test_previous_job_ending_http_answer(server, monkeypatch):
     st, r = server.post("/api/jobs", {"kind": "scf", "settings": {}})
     assert st == 409 and r["error"]["code"] == "previous_job_ending"
     assert r["error"]["message"] == "前の計算プロセスがまだ終了していません．少し待ってから実行してください．"
+
+
+# ------------------------------------------------------------- round 5 (0.2.4)
+
+def test_crt_instances_filter_and_header():
+    from orbitus import jobs
+    mods = [(1, r"C:\Windows\System32\UCRTBASE.dll"), (2, r"D:\app\_internal\ucrtbase.dll"),
+            (3, r"C:\Windows\System32\msvcrt.dll"), (4, r"D:\app\_internal\python312.dll"),
+            (5, r"D:\app\_internal\api-ms-win-crt-stdio-l1-1-0.dll"), (6, r"C:\x\ucrtbased.dll"),
+            (7, r"C:\x\notmsvcrt.dll")]
+    assert jobs.crt_instances(mods) == [mods[0], mods[1], mods[2], mods[5]]
+    assert jobs.crt_instances(mods, {1: "x", 3: "y"}) == [mods[1], mods[5]]
+    assert jobs.format_crt_notes("at start", []) == "C runtimes at start: none new"
+    line = jobs.format_crt_notes("after loading PySCF", [(r"C:\a\ucrtbase.dll", "stream 1: fd -2 -> reopened (fd 3)"),
+                                                         (r"C:\a\msvcrt.dll", "failed (OSError: x)")])
+    assert line == (r"C runtimes after loading PySCF: C:\a\ucrtbase.dll: stream 1: fd -2 -> reopened (fd 3); "
+                    r"C:\a\msvcrt.dll: failed (OSError: x)")
+
+
+def test_crt_capture_bookkeeping_with_fakes(monkeypatch, tmp_path):
+    """Each runtime instance is re-pointed once, failures are recorded, nothing raises."""
+    from orbitus import jobs
+    monkeypatch.setattr(jobs.sys, "platform", "win32")
+    monkeypatch.setattr(jobs, "_capture_path", str(tmp_path / "out.txt"))
+    monkeypatch.setattr(jobs, "_crt_handled", {})
+    loaded = [(10, r"C:\Windows\System32\ucrtbase.dll"), (11, r"C:\a\python312.dll")]
+    calls = []
+
+    def repoint(handle, path, capture):
+        calls.append(handle)
+        if handle == 12:
+            raise OSError("no __acrt_iob_func")
+        return "stream 1: fd -2 -> reopened (fd 3), stream 2: fd -2 -> reopened (fd 4)"
+
+    monkeypatch.setattr(jobs, "_loaded_modules", lambda: list(loaded))
+    monkeypatch.setattr(jobs, "_repoint_crt", repoint)
+    first = jobs._capture_crt_streams("at start")
+    assert first.startswith(r"C runtimes at start: C:\Windows\System32\ucrtbase.dll: stream 1") and calls == [10]
+    loaded += [(12, r"C:\Windows\System32\msvcrt.dll"), (13, r"D:\app\_internal\ucrtbase.dll")]
+    second = jobs._capture_crt_streams("after loading PySCF")
+    assert calls == [10, 12, 13]                                 # 10 not again
+    assert r"C:\Windows\System32\msvcrt.dll: failed (OSError: no __acrt_iob_func)" in second
+    assert r"D:\app\_internal\ucrtbase.dll: stream 1" in second
+    assert jobs._capture_crt_streams("later") == "C runtimes later: none new"
+
+    def boom():
+        raise OSError("denied")
+    monkeypatch.setattr(jobs, "_loaded_modules", boom)
+    assert jobs._capture_crt_streams("x") == "C runtimes x: module list failed (OSError: denied)"
+    monkeypatch.setattr(jobs, "_capture_path", None)
+    assert jobs._capture_crt_streams("x") is None
+    monkeypatch.setattr(jobs.sys, "platform", "darwin")
+    monkeypatch.setattr(jobs, "_capture_path", "p")
+    assert jobs._capture_crt_streams("x") is None              # Windows only
+
+
+
+def test_stream_decision_is_conservative():
+    from orbitus import jobs
+    assert jobs.stream_decision(-2, None, 900) == "reopen"          # no descriptor: the windowed case
+    assert jobs.stream_decision(-1, None, None) == "reopen"
+    assert jobs.stream_decision(1, 900, 900) == "capture"
+    assert jobs.stream_decision(3, 404, 900) == "other"             # never re-opened: would close handle 404
+    assert jobs.stream_decision(1, None, 900) == "unchecked"        # no setter: _get_osfhandle not called
+    assert jobs.stream_decision(1, 900, None) == "unchecked"
+
+
+def test_msvcrt_is_listed_not_repointed():
+    from orbitus import jobs
+    assert jobs._repoint_crt(7, r"C:\Windows\System32\msvcrt.dll", "x") == "present, not re-pointed"
+    assert jobs._repoint_crt(7, r"C:\Windows\System32\MSVCRT.DLL", "x") == "present, not re-pointed"
+
+
+def test_safe_mode_never_repoints_c_runtimes(monkeypatch, tmp_path):
+    """The automatic retry must not run the native re-pointing code again."""
+    import types
+    from orbitus import jobs
+    monkeypatch.setattr(jobs.sys, "platform", "win32")
+    monkeypatch.setattr(jobs.os, "dup2", lambda a, b: None)             # keep pytest's own fds
+    monkeypatch.setattr(jobs, "faulthandler", types.SimpleNamespace(enable=lambda **k: None))
+    monkeypatch.setattr(jobs, "_capture_file", None)
+    monkeypatch.setattr(jobs, "_capture_path", None)
+    called = []
+    monkeypatch.setattr(jobs, "_capture_crt_streams", lambda stage: called.append(stage) or "C runtimes x")
+    p = tmp_path / "safe.txt"
+    assert jobs._start_capture(str(p), safe=True)
+    jobs._capture_file.close()
+    head = p.read_text(encoding="utf-8")
+    assert "C runtimes: not re-pointed in safe mode" in head and called == []
+    q = tmp_path / "normal.txt"
+    assert jobs._start_capture(str(q), safe=False)
+    jobs._capture_file.close()
+    assert called == ["at start"] and "C runtimes x" in q.read_text(encoding="utf-8")
+
+
+def test_no_c_runtime_is_loaded_by_name():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bad = ('CDLL("ucrtbase', "CDLL('ucrtbase", "cdll.ucrtbase", "find_msvcrt", 'CDLL("msvcrt', "cdll.msvcrt",
+           'WinDLL("ucrtbase', "LoadLibrary")
+    for base in ("src", "packaging"):
+        for dirpath, dirs, files in os.walk(os.path.join(root, base)):
+            dirs[:] = [d for d in dirs if d not in ("__pycache__", "build", "dist")]
+            for name in files:
+                if name.endswith(".py"):
+                    with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                        code = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
+                    for b in bad:
+                        assert b not in code, (name, b)

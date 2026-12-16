@@ -115,9 +115,10 @@ jobs:
         run: |
           # Informational matrix (OMP_NUM_THREADS 1/2/4/16, with and without a 6000 MiB
           # per-process commit limit) plus two end-to-end checks through orbitus.jobs that
-          # set the exit code: (a) OMP_NUM_THREADS=8 by the user dies with
-          # CVHFallocate_JKArray and the safe-mode retry succeeds, (b) app defaults succeed
-          # at once. Table in the job summary, JSON in windows-diagnostics/memory-probe.
+          # set the exit code: (a) under the limit, OMP_NUM_THREADS=8 by the user dies with
+          # CVHFallocate_JKArray and the safe-mode retry succeeds, (b) without the limit
+          # (the thread plan cannot see a job limit), app defaults succeed at once with the
+          # planned thread count. Table in the job summary, JSON in windows-diagnostics/memory-probe.
           & .\.venv\Scripts\python.exe packaging\windows\probe_memory.py --out "$env:CI_OUT\memory-probe"
           exit $LASTEXITCODE
 
@@ -155,9 +156,19 @@ jobs:
           # a PC with little free virtual memory: every process of the job (the app, its
           # workers, WebView2) may commit at most 6000 MiB (JOB_OBJECT_LIMIT_PROCESS_MEMORY,
           # a per-process limit, so the WebView2 processes are not squeezed together).
-          # 0.2.3 would lose the worker at the first gradient here (4 threads x 3.2 GB).
+          # GlobalMemoryStatusEx does not see that limit (measured on the runner on
+          # 2026-12-16: every worker reported about 15 600 MiB of available commit inside
+          # the job), so the app's thread plan cannot react to it and this step cannot
+          # prove the limit from the workers' figures. Instead OMP_NUM_THREADS=8 is set
+          # here as a user value (the app keeps it): the first gradient (structure
+          # relaxation) then asks for about 8 x 1.6 GB at once and is certain to exceed
+          # the limit, and the step checks in the app log that the worker died with
+          # CVHFallocate_JKArray and that the safe-mode retry answered. (With the app's
+          # default of 2 threads a death would depend on both threads allocating at the
+          # same moment.)
           JP_TEMP: ${{ runner.temp }}\テスト ユーザー\Temp
           JP_OUT: ${{ runner.temp }}\自己テスト 結果\メモリ制限
+          OMP_NUM_THREADS: "8"
         run: |
           New-Item -ItemType Directory -Force -Path $env:JP_TEMP | Out-Null
           $env:TEMP = $env:JP_TEMP
@@ -170,47 +181,33 @@ jobs:
           } finally {
             if (Test-Path -LiteralPath $env:JP_OUT) {
               Copy-Item -LiteralPath $env:JP_OUT -Destination "$env:CI_OUT\selftest-commit-limit" -Recurse -Force
-              # in self-test mode the app writes its log to <OutDir>\logs\orbitus.log
-              $log = Join-Path $env:JP_OUT 'logs\orbitus.log'
-              if (Test-Path -LiteralPath $log) {
-                Write-Host '== app log lines of this run about threads and dead workers'
-                Select-String -LiteralPath $log -Pattern 'worker_died|safe-mode|app start' -Encoding UTF8 |
-                  ForEach-Object { Write-Host $_.Line }
-              } else {
-                Write-Host "no app log at $log"
-              }
             }
           }
           if ($code -ne 0) { exit $code }
-          # Prove that the app really ran inside the job: every worker reports the commit
-          # available at its start ("worker plan: ... commit_available_mb=N" in server.log).
-          # If the app had left the job (e.g. Start-Process breaking away), N would be the
-          # runner's free commit, far above 6000.
+          # for information: what each worker planned and what it saw (not a check, see above)
           $serverLog = Join-Path $env:JP_OUT 'server.log'
-          if (-not (Test-Path -LiteralPath $serverLog)) {
-            Write-Host "!! no server.log at ${serverLog}: cannot tell whether the commit limit applied"
+          if (Test-Path -LiteralPath $serverLog) {
+            Select-String -LiteralPath $serverLog -Pattern 'worker plan:' -Encoding UTF8 |
+              ForEach-Object { Write-Host $_.Line }
+          }
+          # in self-test mode the app writes its log to <OutDir>\logs\orbitus.log
+          $log = Join-Path $env:JP_OUT 'logs\orbitus.log'
+          if (-not (Test-Path -LiteralPath $log)) {
+            Write-Host "!! no app log at ${log}: cannot tell whether the limit applied and the app recovered"
             exit 1
           }
-          $plans = @(Select-String -LiteralPath $serverLog -Pattern 'worker plan: .*commit_available_mb=(\S+)' -Encoding UTF8)
-          if ($plans.Count -eq 0) {
-            Write-Host "!! no 'worker plan' line in server.log: cannot tell whether the commit limit applied"
+          $text = [System.IO.File]::ReadAllText($log, [System.Text.Encoding]::UTF8)
+          Write-Host '== app log of this run'
+          Write-Host $text
+          $missing = @()
+          if ($text -notmatch 'worker_died: ') { $missing += 'a worker_died report (the limit did not stop any worker)' }
+          if ($text -notmatch 'the safe-mode retry answered') { $missing += "the line 'the safe-mode retry answered' (the app did not recover)" }
+          if ($text -notmatch 'CVHFallocate_JKArray') { $missing += 'CVHFallocate_JKArray in a report (the native output of the frozen worker was not captured; see the capture header lines above)' }
+          if ($missing.Count -gt 0) {
+            foreach ($m in $missing) { Write-Host "!! missing: $m" }
             exit 1
           }
-          $bad = @()
-          foreach ($m in $plans) {
-            Write-Host $m.Line
-            $v = $m.Matches[0].Groups[1].Value
-            $n = 0.0
-            if (-not [double]::TryParse($v, [System.Globalization.NumberStyles]::Float,
-                                         [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n) -or $n -gt 6000) {
-              $bad += $m.Line
-            }
-          }
-          if ($bad.Count -gt 0) {
-            Write-Host "!! $($bad.Count) of $($plans.Count) workers did not see the 6000 MiB commit limit (available commit unknown or above 6000 MiB): the self-test did not run inside the job"
-            exit 1
-          }
-          Write-Host "== all $($plans.Count) workers saw at most 6000 MiB of available commit"
+          Write-Host '== the 6000 MiB limit stopped a worker (CVHFallocate_JKArray captured) and the safe-mode retry answered'
 
       - name: Install silently (per user)
         timeout-minutes: 10

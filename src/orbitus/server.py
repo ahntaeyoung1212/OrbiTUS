@@ -125,8 +125,7 @@ class App:
         if self.selftest and ev.get("type") in ("stage", "error"):
             self.selftest.log(f"[{job.id} {job.kind}] {ev['type']}: {ev.get('text', '')}")
         if self.selftest and isinstance(ev.get("worker"), dict):
-            # the worker's own figures (first event of every worker); the Windows CI step
-            # under a commit limit reads commit_available_mb from here to prove the limit applied
+            # the worker's own figures (first event of every worker), printed by the Windows CI
             w = ev["worker"]
             self.selftest.log(f"[{job.id} {job.kind}] worker plan: attempt={job.attempt} "
                               + " ".join(f"{k}={w.get(k)}" for k in ("commit_available_mb", "available_mb",
