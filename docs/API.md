@@ -210,7 +210,7 @@ the frame of the starting structure.
 
 ```json
 {
-  "app": {"name": "OrbiTUS", "version": "0.2.3"},
+  "app": {"name": "OrbiTUS", "version": "0.2.4"},
   "versions": {"python": "3.12.13", "pyscf": "2.15.0", "crystod": "0.5.0", "geometric": "1.1.1"},
   "basis_sets": [{"id": "sto-3g", "label": "STO-3G", "group": "最小基底", "note": "最も小さい基底．計算は速いが精度は低い．"}],
   "functionals": [{"id": "b3lyp", "label": "B3LYP", "note": ""}],
@@ -833,3 +833,215 @@ student; benzene is found by typing 「ベンゼン」 and pressing Enter.
 get their full group (C2v). The new value comes last and only wins when it finds
 more operations, so all other bundled samples keep their groups (pinned for all
 137 in `tests/test_examples.py`).
+
+## 9. Version 0.2.4: a worker that dies, safe mode, threads and memory
+
+Background: PySCF 2.15.0's direct J/K code (`pyscf/lib/vhf/nr_direct.c`,
+`CVHFnr_direct_drv`, used by the RHF gradient of a structure relaxation) mallocs
+about 3.2 GB per OpenMP thread whatever the molecule size, and calls `exit(1)`
+after `malloc(...) failed in CVHFallocate_JKArray` when that fails. Windows commits
+such a malloc at once against the commit limit (RAM + page file), so a 16-thread
+laptop with `OMP_NUM_THREADS` unset lost its worker with exit code 1 in 0.2.3.
+
+### 9.1 `GET /api/jobs/{id}`
+
+Two new fields:
+
+```json
+{"id": "j3", "kind": "optimize", "status": "running", "events": [], "next": 12,
+ "elapsed_s": 3.2, "attempt": 2, "safe_mode": true, "result": null, "error": null}
+```
+
+- `attempt`: 1, or 2 while / after the automatic retry.
+- `safe_mode`: the current attempt runs in safe mode.
+
+The job id, polling (`since`) and `POST /api/jobs/{id}/cancel` work across the
+retry: the events of the second attempt continue the same list, a cancel during
+the retry stops it, and there is no retry after a cancel (also not when the cancel
+arrives between the death and the start of the retry). The `t` of the events sent
+by a worker counts from that worker's start (as before), so it starts again near 0
+after a retry.
+
+Only the job's watcher thread touches its worker processes. When the job ends
+(answered, died, cancelled, or an unexpected error in the watcher itself), the
+watcher stops every worker of the job (a retry worker that was started but not
+taken over because a cancel came first included), removes the scratch folder,
+clears the current job and, as its very last action, sets the job's done flag.
+`POST /api/jobs/{id}/cancel` marks the job cancelled (once, however many cancels
+arrive) and every caller waits up to 10 s for that flag, also when the job had
+already ended. A new job waits up to 10 s for the previous job's flag (so two
+workers never overlap); it never stops the previous worker itself. If the flag is
+still not set, `POST /api/jobs` answers 409 with its own code (nothing is shown as
+running then, so the page must not say "busy"):
+
+```json
+{"error": {"code": "previous_job_ending",
+           "message": "前の計算プロセスがまだ終了していません．少し待ってから実行してください．"}}
+```
+
+The page shows it like any other error (toast and log).
+
+New job error codes: `start_failed` (the worker process could not be started) and
+`watch_failed` (an unexpected error in the app while it watched the job; `detail`
+holds the traceback; the worker was stopped and the scratch folder removed, so the
+next job can start).
+
+### 9.2 Worker start-up and the first events
+
+Inside the worker, in this order, before numpy or PySCF is imported (the payload
+reaches the worker as pickled bytes and is unpickled only afterwards, so a numpy
+array in it cannot load OpenBLAS early):
+
+1. fd 1 / fd 2 go to `worker-output-N.txt` in the job's scratch folder, with
+   `faulthandler` (all threads). On Windows also `SetStdHandle`, and the UCRT's
+   `stdout` / `stderr` FILE streams are reopened onto the file when their fd is
+   not 1 / 2 (the windowed app), so `fprintf(stderr, …)` of PySCF's DLLs is kept.
+   Not captured: anything a process writes before this point (a failure while
+   multiprocessing starts the worker), and output of a native library that uses
+   its own, separate C runtime.
+2. Threads (9.4) and PySCF's memory limit are set in the environment.
+3. The first event is a `log` with a `worker` field. On Windows and Linux, and in
+   safe mode everywhere, it is the Japanese thread line, e.g.
+   `{"type": "log", "text": "この計算は 2 スレッドで実行します（仮想メモリの空き 9.8 GB，CPU 16 個）．", "worker": {…}}`.
+   On macOS outside safe mode there is no Japanese thread line (PySCF's macOS
+   build has no OpenMP; `lib.num_threads()` is always 1, so "N スレッド" would be
+   untrue): the technical line below is the first event and carries `worker`.
+   `worker`: `omp_threads`, `thread_source` (`safe`, `commit`, `commit_unknown`,
+   `user`, `app`, `library`), `commit_available_mb`, `available_mb`, `cpus`,
+   `low_commit`, `safe_mode`, `max_memory_mb`, `threads` (the five variables),
+   `numpy_preloaded`, `pyscf_preloaded`. On Windows with less than 5.3 GiB of
+   available commit a second `log` (`"warning": true`) says that virtual memory is
+   short and that closing other apps or freeing space on the system drive helps.
+   Then a technical `log` line (`worker: attempt …, threads …, PySCF max_memory … MB,
+   available commit … MiB, …`) and the stage 「計算の準備中…」. In self-test mode
+   the app also writes `[<job> <kind>] worker plan: attempt=… commit_available_mb=…
+   available_mb=… omp_threads=… thread_source=… max_memory_mb=… safe_mode=… cpus=…`
+   to the self-test's `server.log` (the Windows CI checks there that the workers saw
+   the 6000 MiB commit limit).
+
+### 9.3 A worker that dies without an answer
+
+Messages come through a one-way pipe; the parent holds no copy of the writing end,
+so a worker that ends (even in the middle of a message) gives EOF instead of a
+hang. EOF, a broken pipe, a message that cannot be unpickled, and a message that
+is not a pair `("event" | "result" | "error", dict)` count as a death when no
+answer came. A worker whose message cannot be read is stopped by the app (after
+waiting up to 2 s for it to end by itself when the bytes did not unpickle; at once
+for a malformed message); its report then says `stopped by OrbiTUS: unreadable
+message` (class `app_stopped`) with the reason (`last message unreadable: …`)
+instead of decoding the exit code of the termination, and the error message reads
+「計算プロセスから届いたデータを読めなかったため，アプリが計算プロセスを停止しました．…」.
+A worker that dies right after sending its result is `done`.
+
+When the job was not cancelled:
+
+1. The parent decodes the exit code (`sysinfo.decode_exit_code`: Windows NTSTATUS
+   values as unsigned or negative ints, POSIX signals, 1 / 3), reads the last 4000
+   characters of the capture file, takes a memory snapshot, decides about the retry
+   and appends the report with that decision to the app log (9.5).
+2. First attempt in normal mode, and not stopped by the app for an unreadable
+   message (class `app_stopped`: a protocol error of the app, which safe mode would
+   not change; the job ends as in 4 with the note `no retry: the app stopped the
+   worker because its message was unreadable`): the job starts again in **safe mode** and gets,
+   atomically and only if no cancel came first, the events
+   `{"type": "stage", "text": "計算プロセスが異常終了したため，安全モード（1 スレッド）でやり直します．", "attempt": 2}`
+   and `{"type": "diagnostics", "text": "<report of attempt 1>\nretrying in safe mode (attempt 2)", "attempt": 1}`.
+3. When the safe-mode attempt answers — with a result **or with a normal job
+   error** (the process survived either way) — the event
+   `{"type": "safe_mode", "text": "安全モード（1 スレッド）では計算プロセスが異常終了しませんでした．…", "reason": "<exit code summary>"}`
+   follows once, and every later job of this app session starts directly in safe
+   mode (its first event is a `log` saying so). The flag is not saved.
+4. Otherwise (the retry died too, the death was already in safe mode, or the retry
+   could not start) the job ends with status `error`:
+
+```json
+{"code": "worker_died",
+ "message": "計算プロセスが異常終了しました（<summary>）．<explanation>．安全モード（1 スレッド）でのやり直しも異常終了しました．<memory sentence>詳しい情報は「ログ」タブにあります．",
+ "detail": "<report of each attempt, each ending with the retry decision>\n\nThis report is also in the app log: <path>"}
+```
+
+`<summary>` is the decoded name and the exit code without parentheses, e.g.
+`SIGKILL, exit code -9`, `STATUS_ACCESS_VIOLATION, exit code 3221225477, 0xC0000005`,
+or only `exit code 9, 0x00000009` when the code has no name (no
+"exit code 9 (exit code 9 …)"). The same summary is the `reason` of the
+`safe_mode` event.
+
+The memory sentence appears only when the captured output contains
+`CVHFallocate_JKArray` (「PySCF が作業用のメモリ（1 スレッドあたり約 3.2 GB の仮想メモリ）を確保できませんでした．」)
+or another allocation failure (`malloc(…) failed`, `Memory allocation still failed`,
+`too many memory regions`, `MemoryError`, `bad_alloc`, `Cannot allocate memory`,
+`not enough memory`, `paging file`), or the exit code is `STATUS_NO_MEMORY` /
+`STATUS_COMMITMENT_LIMIT`; it is followed by the remedy (Windows: close other apps
+or free space on the system drive; elsewhere: close other apps or use a smaller
+basis / molecule). On Windows exit code 1 is explained as "a library ended the
+process, or it was ended from outside" (exit(1), Task Manager and a failed start
+all give 1); on macOS SIGKILL as 「OS によってプロセスが終了されました．メモリ不足はその原因の一つとして考えられます」
+(no parentheses inside the message's own). Each report gives the exit code (decimal, and hex except for POSIX
+signals), the decoded name and class (`memory`, `crash`, `killed`, `unknown`), any
+allocation failure found, the attempt and mode, the thread variables the worker
+reported, the logical CPU count, PySCF's `max_memory`, the memory at the start of
+the attempt and at the death (Windows: also the commit limit and the available
+commit), the platform and the tail of the captured output.
+
+### 9.4 Threads and memory limit
+
+- Parent process, at import (`orbitus/__init__.py`; `packaging/launcher.py` for the
+  frozen app, kept equal by a test): macOS `OPENBLAS_NUM_THREADS=4` (unchanged);
+  Windows `OPENBLAS_NUM_THREADS=4` and `OMP_NUM_THREADS=2`, each set only when the
+  variable is unset, empty or not a positive count (`""`, `"abc"`, `"0"` are treated
+  as unset; libgomp's nested form `"4,2"` counts as 4 and is the user's). The values
+  the app set are recorded as `NAME=value` pairs, separated by `;`, in
+  `ORBITUS_THREAD_DEFAULTS` (inherited by the workers). A variable counts as the
+  app's default only while its current value still equals the recorded one, so a
+  value the user set is never changed, even when an `ORBITUS_THREAD_DEFAULTS` was
+  inherited from another OrbiTUS process (a user value that happens to equal the
+  recorded one cannot be told apart and is treated as the app's).
+  `OMP_STACKSIZE` is never set.
+- Worker, Windows, when `OMP_NUM_THREADS` is the app's default or unset / empty /
+  not a positive count (never left to the library default, which starts one thread
+  per logical CPU):
+  `clamp(floor((avail_commit - 2.0 GiB) / 3.3 GiB), 1, min(4, max(1, cpus // 2)))`
+  with `avail_commit` = `ullAvailPageFile` (inside a Job Object it follows the job's
+  limit); 2 (at most the cap) when it cannot be read (`sysinfo.commit_threads`).
+  4 is the only thread count that has run on Windows so far (the CI runner).
+- Safe mode: `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`,
+  `NUMEXPR_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS` = 1 in the worker (the mode is an
+  argument of the worker entry point; the app's own environment is not changed).
+- PySCF `max_memory` (was 4000 MB always): normal clamp(50 % of the usable memory,
+  500, 4000) MB, safe clamp(25 %, 300, 2000) MB; 4000 / 2000 when unknown. Usable =
+  available physical memory; on Windows the smaller of that and the available
+  commit, minus the direct-J/K buffers of the worker's OpenMP threads
+  (`usable − threads × 3.3 GiB`, 1 thread in safe mode), so that `max_memory` and
+  the J/K buffers together stay within the commit available at the start (except
+  where the lower clamp, 500 / 300 MB, applies). macOS / Linux: no subtraction
+  (they only reserve the J/K buffers; 4000 MB with plenty of memory).
+  `sysinfo.worker_memory_limit_mb`. Fixed when the worker starts and also put in `PYSCF_MAX_MEMORY` (read by
+  PySCF at import), so Moles built by CrystOD follow; MP2 / CCSD / the Hessian take
+  it from the Mole. It does not limit the 3.2 GB J/K buffer.
+
+### 9.5 App log
+
+`orbitus.log` in `%LOCALAPPDATA%\OrbiTUS\logs` (Windows), `~/Library/Logs/OrbiTUS`
+(macOS) or `~/.cache/OrbiTUS` (others); `$ORBITUS_LOG_DIR` overrides the folder
+(the tests and the self-test use it). Every app start writes one line
+(`<time> app start: OrbiTUS <version>, pid <pid>, …`); every dead worker its report
+with the retry decision; a safe-mode retry that answered one line; an internal
+error of a job watcher its traceback. On Windows the frozen app also writes its
+stderr there.
+
+Rotation (above 2 MB the file is renamed to `orbitus.log.old`, replacing an older
+one; best effort, never an error): the frozen app's launcher does it at start,
+before it opens the file as its stderr (only the windowed Windows app opens it;
+on macOS the streams exist and the launcher opens nothing); after that the open file cannot be renamed on Windows, so within one run
+of the frozen Windows app the log is not rotated. In every other case (macOS, the
+app from source, the self-test's own folder) `sysinfo.append_log` also rotates
+before it writes a report. The launcher ignores `$ORBITUS_LOG_DIR`.
+
+### 9.6 Page
+
+The ログ tab has a 「ログをコピー」 button: the whole log (with the versions line)
+as text on the clipboard. The reports of dead workers are in the log as `detail`
+lines; when the job finally fails, the error detail does not repeat a report the
+log already shows. When a retry starts, the live structure of a relaxation goes
+back to the starting geometry (a scan back to the working bond length). The toast
+shows only `message`; the `safe_mode` event adds a log line and an info toast.

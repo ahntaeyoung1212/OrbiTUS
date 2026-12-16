@@ -491,8 +491,22 @@ async function poll() {
 function handleEvent(j, ev) {
   switch (ev.type) {
     case 'stage':
+      if (ev.attempt > 1) { // 0.2.4: the worker died and the job runs again in safe mode
+        j.progress = null; j.scfIters = []; j.geomSteps = []; j.ccIters = []; j.scanPoints = [];
+        touch('scanLive');
+        if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
+        if (j.kind === 'scan' && state.structure) showBondLength(null);
+      }
       j.stage = ev.text;
       addLog('stage', ev.text, ev);
+      break;
+    case 'diagnostics': // 0.2.4: report of a worker that died (kept in the log, copyable there)
+      addLog('detail', ev.text, ev);
+      (j.diagShown = j.diagShown || []).push(ev.text);
+      break;
+    case 'safe_mode': // 0.2.4: calculations stay in safe mode for this app session
+      addLog('stage', ev.text, ev);
+      toast(ev.text, { ms: 9000 });
       break;
     case 'log':
       addLog('log', ev.text, ev);
@@ -545,7 +559,15 @@ function finishJob(j, r) {
     toast(S.jobCancelled);
     if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
   } else {
-    const err = r.error || { message: S.jobFailed };
+    let err = r.error || { message: S.jobFailed };
+    if (err.detail && j.diagShown && j.diagShown.length) {
+      // 0.2.4: the reports already in the log (diagnostics events) are not repeated
+      let detail = err.detail;
+      for (const t of j.diagShown) {
+        if (t && detail.includes(t)) detail = detail.replace(t, '(report of this attempt: see above)');
+      }
+      err = Object.assign({}, err, { detail: detail.trim() });
+    }
     showError(err);
     if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
   }

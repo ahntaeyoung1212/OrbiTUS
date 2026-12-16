@@ -102,6 +102,14 @@ def test_selftest_log_records_stages(selftest_server):
     with open(st.log_path, encoding="utf-8") as f:
         log = f.read()
     assert "stage: SCF 計算中" in log
+    # 0.2.4: the worker's own figures (the Windows CI reads commit_available_mb from here)
+    import re
+    m = re.search(r"\[j\d+ scf\] worker plan: attempt=1 commit_available_mb=(\S+) available_mb=(\S+) "
+                  r"omp_threads=\S+ thread_source=\S+ max_memory_mb=(\d+) safe_mode=False", log)
+    assert m, log
+    import sys
+    if sys.platform == "win32":
+        assert float(m.group(1)) > 0
 
 
 def test_main_no_window_selftest_timeout(tmp_path, monkeypatch):

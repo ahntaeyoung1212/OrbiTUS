@@ -44,6 +44,19 @@ def _session_settings_file(tmp_path_factory):
         os.environ["ORBITUS_SETTINGS"] = old
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _session_log_dir(tmp_path_factory):
+    """The app log (sysinfo.append_log, written when a worker dies) never goes to the
+    user's real log folder during the tests."""
+    old = os.environ.get("ORBITUS_LOG_DIR")
+    os.environ["ORBITUS_LOG_DIR"] = str(tmp_path_factory.mktemp("logs"))
+    yield
+    if old is None:
+        os.environ.pop("ORBITUS_LOG_DIR", None)
+    else:
+        os.environ["ORBITUS_LOG_DIR"] = old
+
+
 from orbitus import settings as _settings_mod  # noqa: E402
 
 REAL_DEFAULT_WORKSPACE = _settings_mod.default_workspace

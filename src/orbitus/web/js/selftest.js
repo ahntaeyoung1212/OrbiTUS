@@ -3,7 +3,7 @@
 import { api } from './api.js';
 import { S, t } from './strings.js';
 import { h } from './format.js';
-import { state, set, marks } from './store.js';
+import { state, set, marks, flushNow } from './store.js';
 import { ctx, selectOrbital, selectMode, stopVibration, orbView } from './actions.js';
 import { svgToPng } from './figure.js';
 import { dosDebug, dosFigure } from './panel-dos.js';
@@ -18,6 +18,7 @@ async function waitFor(cond, timeout, what) {
   const t0 = Date.now();
   for (;;) {
     let v = null;
+    flushNow(); // conditions may read elements held from before (see $ / $$ below)
     try { v = cond(); } catch (e) { v = null; }
     if (v) return v;
     if (Date.now() - t0 > (timeout || 30000)) throw new Error(`timeout: ${what || 'condition'}`);
@@ -29,8 +30,20 @@ function check(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-const $ = (sel, root) => (root || document).querySelector(sel);
-const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
+// Every DOM read of the self-test goes through $ / $$, which first run the store's pending
+// flush (flushNow): the panels render from the state synchronously inside that flush, so
+// what is read reflects the state at the moment of the read. Without it the read can see
+// the previous render when the window is hidden or occluded (no requestAnimationFrame,
+// WebKit delays the store's 60 ms timer to about 1 s); measured: o2_uhf read the caption
+// of the H2O HOMO ("1b1 MO 5") in 3 of 12 hidden runs.
+const $ = (sel, root) => {
+  flushNow();
+  return (root || document).querySelector(sel);
+};
+const $$ = (sel, root) => {
+  flushNow();
+  return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+};
 
 // ---------- banner ----------
 let banner = null;
@@ -66,6 +79,7 @@ async function loadExampleViaMenu(id) {
   btn.scrollIntoView({ block: 'nearest' });
   await sleep(30);
   btn.click();
+  flushNow();
   check(panel.hidden, 'sample picker still open after the click');
   return waitFor(() => state.structure && state.structure.revision !== before && state.structure, 30000, `structure ${id}`);
 }
@@ -523,6 +537,7 @@ export async function runSelfTest() {
   });
 
   await step('layout', async () => {
+    flushNow();
     const scrolls = document.documentElement.scrollHeight > window.innerHeight + 1 ||
       document.documentElement.scrollWidth > window.innerWidth + 1;
     check(!scrolls, `page scrolls (${document.documentElement.scrollWidth}x${document.documentElement.scrollHeight} in ${window.innerWidth}x${window.innerHeight})`);

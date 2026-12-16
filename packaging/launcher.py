@@ -24,14 +24,83 @@ Order matters:
 import os
 import sys
 
-# macOS only: cap OpenBLAS threads before anything imports numpy / scipy (worker
-# processes re-execute this file too). Unset, OpenBLAS starts one thread per core
-# (32 on the build Mac) that spin on the app's small matrices: benzene B3LYP/6-31G(d)
-# 3.99 s wall / 96.8 s sys unset vs 2.11 s / 6.6 s with 4 threads (measured
-# 2026-12-09; details in orbitus/__init__.py, which sets the same value).
-# setdefault: a user's own OPENBLAS_NUM_THREADS wins.
-if sys.platform == "darwin":
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
+# ---------------------------------------------------------- thread defaults
+# Set before anything imports numpy / scipy (worker processes re-execute this file
+# too). A copy of orbitus._thread_defaults() / _apply_thread_defaults() (the reasons are
+# in orbitus/__init__.py; tests/test_sysinfo.py keeps the two equal). A user's own value
+# wins; the values set here go to $ORBITUS_THREAD_DEFAULTS (NAME=value pairs) so the
+# workers know them.
+_MACOS_OPENBLAS_THREADS = "4"
+_WINDOWS_OPENBLAS_THREADS = "4"
+_WINDOWS_OMP_THREADS = "2"
+_THREAD_DEFAULTS_ENV = "ORBITUS_THREAD_DEFAULTS"
+
+
+def _thread_defaults(platform, cpus):
+    """{variable: value} to setdefault for this platform and logical CPU count."""
+    if platform == "darwin":
+        return {"OPENBLAS_NUM_THREADS": _MACOS_OPENBLAS_THREADS}
+    if platform == "win32":
+        return {"OPENBLAS_NUM_THREADS": _WINDOWS_OPENBLAS_THREADS, "OMP_NUM_THREADS": _WINDOWS_OMP_THREADS}
+    return {}
+
+
+def _thread_count(value):
+    """A thread variable's value as a count: '4' -> 4, '4,2' (libgomp's nested form) -> 4;
+    unset, empty, not a number or < 1 -> None (treated as unset)."""
+    try:
+        n = int(str(value).split(",")[0].strip())
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _recorded_defaults(environ):
+    """{name: value} that the app set itself, from $ORBITUS_THREAD_DEFAULTS
+    ("NAME=value;NAME=value"), keeping only the names whose current value is still the
+    recorded one (a value changed since, e.g. by the user, is the user's)."""
+    out = {}
+    for item in (environ.get(_THREAD_DEFAULTS_ENV) or "").split(";"):
+        k, sep, v = item.partition("=")
+        if sep and k and environ.get(k) == v:
+            out[k] = v
+    return out
+
+
+def _apply_thread_defaults(environ=None, platform=None, cpus=None):
+    """Set the defaults where a variable is unset, empty or not a usable count; record
+    the values the app set as NAME=value pairs in $ORBITUS_THREAD_DEFAULTS (kept from an
+    earlier call, e.g. the launcher's or the parent's, while still in force)."""
+    environ = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    cpus = os.cpu_count() if cpus is None else cpus
+    mine = _recorded_defaults(environ)
+    for k, v in _thread_defaults(platform, cpus).items():
+        if _thread_count(environ.get(k)) is None:
+            environ[k] = v
+            mine[k] = v
+    if mine:
+        environ[_THREAD_DEFAULTS_ENV] = ";".join(f"{k}={v}" for k, v in mine.items())
+    else:
+        environ.pop(_THREAD_DEFAULTS_ENV, None)
+
+
+_apply_thread_defaults()
+
+
+# the same limit as orbitus.sysinfo.LOG_MAX_BYTES (tests/test_sysinfo.py keeps them equal)
+_LOG_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _rotate_log(path, limit=_LOG_MAX_BYTES):
+    """Rename ``path`` to ``path``.old when it is larger than ``limit`` (best effort).
+    Done here, before the file is opened as stderr: once the frozen Windows app holds it
+    open, sysinfo.append_log() can no longer rename it."""
+    try:
+        if os.path.getsize(path) > limit:
+            os.replace(path, path + ".old")
+    except OSError:
+        pass
 
 
 def _fix_streams():
@@ -49,7 +118,9 @@ def _fix_streams():
             logdir = os.path.expanduser("~/.cache/OrbiTUS")
         try:
             os.makedirs(logdir, exist_ok=True)
-            stream = open(os.path.join(logdir, "orbitus.log"), "a", encoding="utf-8", buffering=1)
+            path = os.path.join(logdir, "orbitus.log")
+            _rotate_log(path)
+            stream = open(path, "a", encoding="utf-8", buffering=1)
         except OSError:
             stream = None
     if stream is None:

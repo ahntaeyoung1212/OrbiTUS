@@ -6,8 +6,9 @@
 #
 # Artifacts:
 #   OrbiTUS-Windows-x64   installer, zip, SHA256SUMS (only when everything passed)
-#   windows-diagnostics   pytest report, self-test folders (report.json, PNGs,
-#                         server.log, app.log), install logs, app logs (always)
+#   windows-diagnostics   pytest report, memory probe (memory-probe/), self-test folders
+#                         (report.json, PNGs, server.log, app.log; also under a commit
+#                         limit), install logs, app logs (always)
 name: Build Windows
 
 on:
@@ -105,6 +106,21 @@ jobs:
         run: |
           & .\.venv\Scripts\python.exe -m pytest -q -ra --junitxml="$env:CI_OUT\pytest.xml"
 
+      - name: Memory probe (PySCF gradient vs. commit; the app's retry under a 6000 MiB limit)
+        id: probe
+        continue-on-error: true      # keep going; the last steps fail the job
+        timeout-minutes: 20          # the probe stops starting matrix children after 12 min
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          # Informational matrix (OMP_NUM_THREADS 1/2/4/16, with and without a 6000 MiB
+          # per-process commit limit) plus two end-to-end checks through orbitus.jobs that
+          # set the exit code: (a) OMP_NUM_THREADS=8 by the user dies with
+          # CVHFallocate_JKArray and the safe-mode retry succeeds, (b) app defaults succeed
+          # at once. Table in the job summary, JSON in windows-diagnostics/memory-probe.
+          & .\.venv\Scripts\python.exe packaging\windows\probe_memory.py --out "$env:CI_OUT\memory-probe"
+          exit $LASTEXITCODE
+
       - name: Build app, zip and installer
         timeout-minutes: 40
         run: ./packaging/build_windows.ps1 -SkipInstall
@@ -132,6 +148,69 @@ jobs:
               Format-Table Name, Length, LastWriteTime | Out-String | Write-Host
           }
           exit $code
+
+      - name: Self-test of the frozen app under a 6000 MiB commit limit per process
+        timeout-minutes: 25
+        env:
+          # a PC with little free virtual memory: every process of the job (the app, its
+          # workers, WebView2) may commit at most 6000 MiB (JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+          # a per-process limit, so the WebView2 processes are not squeezed together).
+          # 0.2.3 would lose the worker at the first gradient here (4 threads x 3.2 GB).
+          JP_TEMP: ${{ runner.temp }}\テスト ユーザー\Temp
+          JP_OUT: ${{ runner.temp }}\自己テスト 結果\メモリ制限
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:JP_TEMP | Out-Null
+          $env:TEMP = $env:JP_TEMP
+          $env:TMP = $env:JP_TEMP
+          try {
+            & .\.venv\Scripts\python.exe packaging\windows\run_with_commit_limit.py --limit-mb 6000 -- `
+                pwsh -NoProfile -ExecutionPolicy Bypass -File packaging\windows\run_selftest.ps1 `
+                -Exe dist\OrbiTUS\OrbiTUS.exe -OutDir $env:JP_OUT -TimeoutSeconds 900
+            $code = $LASTEXITCODE
+          } finally {
+            if (Test-Path -LiteralPath $env:JP_OUT) {
+              Copy-Item -LiteralPath $env:JP_OUT -Destination "$env:CI_OUT\selftest-commit-limit" -Recurse -Force
+              # in self-test mode the app writes its log to <OutDir>\logs\orbitus.log
+              $log = Join-Path $env:JP_OUT 'logs\orbitus.log'
+              if (Test-Path -LiteralPath $log) {
+                Write-Host '== app log lines of this run about threads and dead workers'
+                Select-String -LiteralPath $log -Pattern 'worker_died|safe-mode|app start' -Encoding UTF8 |
+                  ForEach-Object { Write-Host $_.Line }
+              } else {
+                Write-Host "no app log at $log"
+              }
+            }
+          }
+          if ($code -ne 0) { exit $code }
+          # Prove that the app really ran inside the job: every worker reports the commit
+          # available at its start ("worker plan: ... commit_available_mb=N" in server.log).
+          # If the app had left the job (e.g. Start-Process breaking away), N would be the
+          # runner's free commit, far above 6000.
+          $serverLog = Join-Path $env:JP_OUT 'server.log'
+          if (-not (Test-Path -LiteralPath $serverLog)) {
+            Write-Host "!! no server.log at ${serverLog}: cannot tell whether the commit limit applied"
+            exit 1
+          }
+          $plans = @(Select-String -LiteralPath $serverLog -Pattern 'worker plan: .*commit_available_mb=(\S+)' -Encoding UTF8)
+          if ($plans.Count -eq 0) {
+            Write-Host "!! no 'worker plan' line in server.log: cannot tell whether the commit limit applied"
+            exit 1
+          }
+          $bad = @()
+          foreach ($m in $plans) {
+            Write-Host $m.Line
+            $v = $m.Matches[0].Groups[1].Value
+            $n = 0.0
+            if (-not [double]::TryParse($v, [System.Globalization.NumberStyles]::Float,
+                                         [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n) -or $n -gt 6000) {
+              $bad += $m.Line
+            }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Host "!! $($bad.Count) of $($plans.Count) workers did not see the 6000 MiB commit limit (available commit unknown or above 6000 MiB): the self-test did not run inside the job"
+            exit 1
+          }
+          Write-Host "== all $($plans.Count) workers saw at most 6000 MiB of available commit"
 
       - name: Install silently (per user)
         timeout-minutes: 10
@@ -329,6 +408,8 @@ jobs:
           retention-days: 14
 
       - name: Upload installer and zip
+        # the build and the self-tests passed; independent of the memory probe, which fails
+        # the job in its own step at the end (the files are then here to inspect)
         if: success() && steps.pytest.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
@@ -345,4 +426,10 @@ jobs:
         if: steps.pytest.outcome == 'failure'
         run: |
           Write-Host "pytest failed (see the log of the 'Tests' step and windows-diagnostics/pytest.xml)"
+          exit 1
+
+      - name: Fail if the memory probe failed
+        if: steps.probe.outcome == 'failure'
+        run: |
+          Write-Host "the end-to-end memory checks failed (see the 'Memory probe' step and windows-diagnostics/memory-probe)"
           exit 1

@@ -55,7 +55,10 @@ def test_user_value_is_respected():
 
 
 def test_frozen_launcher_uses_the_same_cap():
+    # 0.2.4: the launcher has a copy of orbitus._thread_defaults() (all platforms);
+    # tests/test_sysinfo.py compares the two functions, this checks the macOS value
     import orbitus
     with open(os.path.join(ROOT, "packaging", "launcher.py"), encoding="utf-8") as f:
         text = f.read()
-    assert f'os.environ.setdefault("OPENBLAS_NUM_THREADS", "{orbitus._MACOS_OPENBLAS_THREADS}")' in text
+    assert f'_MACOS_OPENBLAS_THREADS = "{orbitus._MACOS_OPENBLAS_THREADS}"' in text
+    assert orbitus._thread_defaults("darwin", 32) == {"OPENBLAS_NUM_THREADS": orbitus._MACOS_OPENBLAS_THREADS}

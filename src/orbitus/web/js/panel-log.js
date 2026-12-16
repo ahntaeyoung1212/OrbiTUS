@@ -2,6 +2,7 @@
 import { S } from './strings.js';
 import { h, esc } from './format.js';
 import { state, on, touch } from './store.js';
+import { copyText, toast } from './ui.js';
 
 let el = {};
 let shown = 0;
@@ -18,7 +19,14 @@ export function initLog() {
     list.innerHTML = '';
     touch('log');
   });
-  page.append(h('div', { class: 'diag-tools', style: 'justify-content:space-between' }, versions, clear), list);
+  // 0.2.4: the whole log as text (e.g. the report of a calculation process that died)
+  const copy = h('button', { class: 'btn btn-small', type: 'button', text: S.copyLog });
+  copy.addEventListener('click', async () => {
+    const ok = await copyText(logAsText(state));
+    toast(ok ? S.copied : S.unknownError, { kind: ok ? 'ok' : 'error' });
+  });
+  page.append(h('div', { class: 'diag-tools', style: 'justify-content:space-between' }, versions,
+    h('div', { style: 'display:flex;gap:6px' }, copy, clear)), list);
   el = { versions, list };
   on(['meta'], renderVersions);
   on(['log'], renderLog);
@@ -32,6 +40,19 @@ function renderVersions(st) {
   const parts = [`<span><b>${esc(m.app ? m.app.name : 'OrbiTUS')}</b> ${esc(m.app ? m.app.version : '')}</span>`];
   for (const k of Object.keys(m.versions || {})) parts.push(`<span>${esc(k)} ${esc(m.versions[k])}</span>`);
   el.versions.innerHTML = `${esc(S.versions)}: ${parts.join('')}`;
+}
+
+function logAsText(st) {
+  const m = st.meta || {};
+  const head = [`${m.app ? m.app.name : 'OrbiTUS'} ${m.app ? m.app.version : ''}`.trim()];
+  for (const k of Object.keys(m.versions || {})) head.push(`${k} ${m.versions[k]}`);
+  if (m.platform) head.push(`platform ${m.platform}`);
+  const lines = [head.join(', ')];
+  for (const it of st.log) {
+    const tt = it.t !== undefined && it.t !== null ? ` +${Number(it.t).toFixed(1)}s` : '';
+    lines.push(`${it.time}${tt} [${it.type}] ${it.text}`);
+  }
+  return `${lines.join('\n')}\n`;
 }
 
 function renderLog(st) {

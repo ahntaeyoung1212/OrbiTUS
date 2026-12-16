@@ -60,10 +60,17 @@ def main(argv=None):
         args.workspace = None
         args.settings = selftest.settings_path
         os.environ.pop("ORBITUS_WORKSPACE", None)
+        # and never the user's log folder (the app log is written when a worker dies)
+        os.environ.setdefault("ORBITUS_LOG_DIR", os.path.join(os.path.abspath(args.self_test), "logs"))
     if args.workspace:
         os.environ["ORBITUS_WORKSPACE"] = os.path.abspath(os.path.expanduser(args.workspace))
     if args.settings:
         os.environ["ORBITUS_SETTINGS"] = os.path.abspath(os.path.expanduser(args.settings))
+
+    # one line per app start in the app log, so that later reports can be told apart
+    from . import __version__, sysinfo
+    sysinfo.append_log_line(f"app start: OrbiTUS {__version__}, pid {os.getpid()}, {sys.platform}, "
+                            f"frozen={bool(getattr(sys, 'frozen', False))}, logical CPUs {os.cpu_count()}")
 
     from . import server
     try:

@@ -310,6 +310,7 @@ const ja = {
   logTitle: 'ログ',
   versions: 'バージョン',
   clearLog: 'ログを消去',
+  copyLog: 'ログをコピー',
 
   // modiagram
   modTitle: '分子軌道ダイアグラム',

@@ -75,7 +75,11 @@ def build_mol(symbols, coords_ang, settings, verbose=0):
         if "spin" in text.lower() or "electron" in text.lower():
             raise CalcError("bad_spin", "電子の数とスピン 2S の組み合わせが正しくありません．", text)
         raise CalcError("bad_basis", f"分子を組み立てられませんでした（基底「{settings['basis']}」）．", text)
-    mol.max_memory = 4000
+    # 0.2.4: was 4000 MB unconditionally. In a worker: the limit chosen at its start
+    # (normal / safe mode, from the available memory; see sysinfo.pyscf_memory_limit_mb);
+    # MP2 / CCSD / the Hessian take it from here. 4000 on a machine with plenty of memory.
+    from .. import sysinfo
+    mol.max_memory = sysinfo.max_memory_mb()
     return mol
 
 

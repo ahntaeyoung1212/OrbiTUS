@@ -27,7 +27,7 @@ import numpy as np
 from . import __version__
 from . import settings as settings_mod
 from .engine import options, xyzio
-from .jobs import Busy, JobManager
+from .jobs import Busy, JobManager, PreviousJobEnding
 from .session import Session, safe_name
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -124,6 +124,14 @@ class App:
     def _on_event(self, job, ev):
         if self.selftest and ev.get("type") in ("stage", "error"):
             self.selftest.log(f"[{job.id} {job.kind}] {ev['type']}: {ev.get('text', '')}")
+        if self.selftest and isinstance(ev.get("worker"), dict):
+            # the worker's own figures (first event of every worker); the Windows CI step
+            # under a commit limit reads commit_available_mb from here to prove the limit applied
+            w = ev["worker"]
+            self.selftest.log(f"[{job.id} {job.kind}] worker plan: attempt={job.attempt} "
+                              + " ".join(f"{k}={w.get(k)}" for k in ("commit_available_mb", "available_mb",
+                                                                      "omp_threads", "thread_source",
+                                                                      "max_memory_mb", "safe_mode", "cpus")))
 
     def log(self, text):
         if self.selftest:
@@ -299,6 +307,9 @@ class App:
                 raise ApiError(400, e.code, e.message)
         try:
             job = self.jobs.start(kind, payload, revision)
+        except PreviousJobEnding:
+            raise ApiError(409, "previous_job_ending",
+                           "前の計算プロセスがまだ終了していません．少し待ってから実行してください．")
         except Busy:
             raise ApiError(409, "busy", "ほかの計算が実行中です．終わるのを待つか，中止してから実行してください．")
         return job

@@ -64,6 +64,14 @@ export function touch(...keys) {
   }
 }
 
+/** Run the pending flush now, synchronously (repeated while listeners touch more keys);
+ * nothing happens when nothing is pending. Used by the self-test before it reads the DOM:
+ * in a hidden or occluded window rAF never fires and WebKit delays the 60 ms timer to
+ * about 1 s, so the DOM can lag behind the state for that long. */
+export function flushNow() {
+  for (let i = 0; i < 20 && scheduled; i++) flush();
+}
+
 export function set(key, value) {
   state[key] = value;
   touch(key);
