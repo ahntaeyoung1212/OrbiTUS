@@ -4,6 +4,10 @@ One student, one molecule at a time. The working geometry (centred, standard
 orientation, symmetrised) is the frame of every result. Loading a structure
 discards all results; an optimisation replaces the structure (new revision)
 and keeps only its own results.
+
+The result keys come from the job-kind registry (``orbitus.jobkinds``);
+``Session.store[result_key]`` holds numpy arrays of a feature and is dropped
+together with the result of the same key (load, new geometry, ``drop_result``).
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import time
 
 import numpy as np
 
+from . import features, jobkinds
 from .engine import options, symmetry, xyzio
 
 HARTREE_TO_EV = 27.211386245988
@@ -53,16 +58,30 @@ def safe_name(name: str, windows: bool | None = None) -> str:
     return name
 
 
+def json_part(o):
+    """``o`` without numpy arrays (dict entries / list items holding an array are
+    left out). Results go to the page as JSON; the arrays of a feature belong in
+    ``Session.store``."""
+    if isinstance(o, dict):
+        return {k: json_part(v) for k, v in o.items() if not isinstance(v, np.ndarray)}
+    if isinstance(o, list):
+        return [json_part(v) for v in o if not isinstance(v, np.ndarray)]
+    if isinstance(o, tuple):
+        return tuple(json_part(v) for v in o if not isinstance(v, np.ndarray))
+    return o
+
+
 def _atoms_json(symbols, coords):
     return [{"el": s, "x": round(float(x), 6), "y": round(float(y), 6), "z": round(float(z), 6)}
             for s, (x, y, z) in zip(symbols, np.asarray(coords, float))]
 
 
 def make_structure(revision, name, symbols, input_coords, coords, point_group, extra_warnings=(),
-                   formula=None, spin=None, example=None):
-    """``formula`` and ``spin`` override the displayed formula and the
-    suggested 2S (bundled examples: H2SO4 instead of H2O4S, triplet S2);
-    ``example`` is the id of a bundled example (None for a file)."""
+                   formula=None, spin=None, example=None, charge=None):
+    """``formula``, ``spin`` and ``charge`` override the displayed formula, the
+    suggested 2S and the suggested charge (bundled examples: H2SO4 instead of H2O4S,
+    triplet S2, [TiF6]2−); ``example`` is the id of a bundled example (None for a file)."""
+    charge = int(charge or 0)
     f = formula or xyzio.display_formula(symbols)
     bonds, angles = xyzio.bonds_and_angles(symbols, coords)
     warnings = list(extra_warnings) + xyzio.geometry_warnings(symbols, coords)
@@ -74,7 +93,8 @@ def make_structure(revision, name, symbols, input_coords, coords, point_group, e
         "natoms": len(symbols), "n_electrons": xyzio.n_electrons(symbols, 0),
         "atoms": _atoms_json(symbols, coords), "input_atoms": _atoms_json(symbols, input_coords),
         "point_group": pg, "bonds": bonds, "angles": angles,
-        "suggested_spin": int(spin) if spin is not None else xyzio.suggested_spin(symbols, 0),
+        "suggested_spin": int(spin) if spin is not None else xyzio.suggested_spin(symbols, charge),
+        "suggested_charge": charge,
         "example": example,
         "warnings": warnings,
     }
@@ -88,6 +108,7 @@ class Session:
         self.lock = threading.RLock()
         self.workspace_root = os.path.abspath(workspace_root or default_workspace_root())
         self._revision = 0
+        features.load_all()
         self.clear()
 
     def clear(self):
@@ -96,14 +117,33 @@ class Session:
             self.symbols = None
             self.coords = None
             self.sym = None
-            self.overrides = {}     # formula / spin of a bundled example
+            self.overrides = {}     # formula / spin / charge of a bundled example
             self.load_options = {"symmetrize": True, "tolerance": options.DEFAULT_TOLERANCE}
-            self.results = {"scf": None, "optimize": None, "vibration": None, "modiagram": None,
-                            "scans": []}
+            self.results = self.empty_results()
+            self.store = {}             # numpy arrays of features, keyed by result key
             self.arrays = None          # mo coefficients etc. of the current ScfResult
             self.cubes = collections.OrderedDict()
             self.dos_cache = {}
             self._scan_ids = 0
+            self._list_ids = {}
+            self.kind_data = None       # data of a non-molecular structure kind (crystal: cells)
+
+    @staticmethod
+    def empty_results():
+        """``{result_key: None or []}`` for every registered result key, in registration order."""
+        return {key: ([] if list_max > 0 else None) for key, list_max, _ in jobkinds.result_keys()}
+
+    def _ensure_result_keys(self):
+        """Add keys registered after the last clear (empty)."""
+        for key, value in self.empty_results().items():
+            self.results.setdefault(key, value)
+
+    def drop_result(self, key):
+        """Empty the result ``key`` and drop ``store[key]``."""
+        with self.lock:
+            lists = {k for k, n, _ in jobkinds.result_keys() if n > 0}
+            self.results[key] = [] if key in lists else None
+            self.store.pop(key, None)
 
     # ---------------------------------------------------------- structure
 
@@ -112,7 +152,7 @@ class Session:
         return self._revision
 
     def load(self, symbols, coords, name, symmetrize=True, tolerance=options.DEFAULT_TOLERANCE,
-             formula=None, spin=None, example=None):
+             formula=None, spin=None, example=None, charge=None):
         tolerance = float(tolerance)
         if not 0.0 < tolerance <= 1.0:
             raise ValueError("許容誤差は 0 より大きく 1 Å 以下にしてください．")
@@ -125,9 +165,25 @@ class Session:
             self.coords = np.asarray(working, float)
             self.input_coords = np.asarray(coords, float)
             self.sym = sym
-            self.overrides = {"formula": formula, "spin": spin, "example": example}
+            self.overrides = {"formula": formula, "spin": spin, "example": example, "charge": charge}
             self.structure = make_structure(rev, safe_name(name), self.symbols, coords, working, pg,
                                             **self.overrides)
+            return self.structure
+
+    def load_kind(self, structure, symbols, coords, kind_data):
+        """Load a structure of another kind (``structure["kind"]``, e.g. "crystal") made
+        by a structure loader (``registry.register_structure_loader``): all results are
+        cleared as for a molecule; ``kind_data`` keeps what the kind needs (no ``sym``)."""
+        with self.lock:
+            self.clear()
+            self.load_options = {"symmetrize": False, "tolerance": options.DEFAULT_TOLERANCE}
+            rev = self.next_revision()
+            self.symbols = list(symbols)
+            self.coords = np.asarray(coords, float)
+            self.input_coords = self.coords.copy()
+            self.sym = None
+            self.kind_data = kind_data
+            self.structure = dict(structure, revision=rev)
             return self.structure
 
     def replace_geometry(self, coords, pg, sym, input_coords=None):
@@ -139,9 +195,15 @@ class Session:
             inp = self.input_coords if input_coords is None else input_coords
             self.structure = make_structure(rev, self.structure["name"], self.symbols, inp, coords, pg,
                                             **self.overrides)
-            # the scans belong to the molecule, not to one geometry: keep them
-            self.results = {"scf": None, "optimize": None, "vibration": None, "modiagram": None,
-                            "scans": self.results.get("scans", [])}
+            # results registered with cleared_by_new_geometry=False (the scans:
+            # they belong to the molecule, not to one geometry) are kept
+            keep = {key for key, _, cleared in jobkinds.result_keys() if not cleared}
+            new = self.empty_results()
+            for key in keep:
+                if key in self.results:
+                    new[key] = self.results[key]
+            self.results = new
+            self.store = {k: v for k, v in self.store.items() if k in keep}
             self.arrays = None
             self.cubes.clear()
             self.dos_cache = {}
@@ -150,6 +212,11 @@ class Session:
     @property
     def revision(self):
         return self.structure["revision"] if self.structure else None
+
+    @property
+    def structure_kind(self):
+        """``structure["kind"]``; absent (every structure of 0.2.3) = "molecule"."""
+        return (self.structure or {}).get("kind") or "molecule"
 
     # --------------------------------------------------------- workspace
 
@@ -177,71 +244,39 @@ class Session:
         with self.lock:
             if job_revision != self.revision:
                 raise RuntimeError("structure changed while the job was running")
-            if kind == "scf":
-                self.set_scf(out["scf"], out["arrays"], out["scf"]["settings"])
-                return self.results["scf"]
-            if kind == "vibration":
-                self.set_scf(out["scf"], out["arrays"], out["scf"]["settings"])
-                vib = out["vibration"]
-                vib["revision"] = self.revision
-                self.results["vibration"] = vib
-                return {"scf": self.results["scf"], "vibration": vib}
-            if kind == "modiagram":
-                md = out["modiagram"]
-                md["revision"] = self.revision
-                self.results["modiagram"] = md
-                return md
-            if kind == "scan":
-                sc = out["scan"]
-                self._scan_ids += 1
-                sc["id"] = f"s{self._scan_ids}"
-                sc["revision"] = self.revision
-                scans = self.results["scans"]
-                scans.append(sc)
-                del scans[:-self.MAX_SCANS]
-                return sc
-            if kind == "optimize":
-                e_start = out["opt"]["trajectory"][0]["energy_ev"] if out["opt"]["trajectory"] else None
-                corr = out["scf"].get("correlation")
-                # the trajectory holds reference (HF) energies: compare like with like
-                e_end = corr["e_ref_ev"] if corr else out["scf"]["e_tot_ev"]
-                fin = out["final"]
-                structure = self.replace_geometry(fin["coords"], fin["point_group"], fin["sym"])
-                self.set_scf(out["scf"], out["arrays"], out["scf"]["settings"])
-                path = os.path.join(self.workspace_dir(), f"{structure['name']}-finish.xyz")
-                saved = None
-                try:
-                    xyzio.write_xyz(path, self.symbols, self.coords,
-                                    f"{structure['formula']} optimised with {out['scf']['method_label']}/"
-                                    f"{out['scf']['settings']['basis']} by OrbiTUS, "
-                                    f"E = {out['scf']['e_tot_ha']:.10f} Ha (Angstrom)")
-                    saved = path
-                except OSError as exc:
-                    out["opt"].setdefault("notes", []).append(f"{path} を保存できませんでした: {exc}")
-                notes = list(out["opt"].get("notes", []))
-                if corr:
-                    notes.append(f"構造は HF（{out['scf']['method_label']}）のエネルギー面で緩和しました"
-                                 f"（授業の calc_pyscf_relax.py と同じ）．各ステップのエネルギーは HF の値です．"
-                                 f"最後の構造で {corr['label']} のエネルギーを計算しました．")
-                if not out["opt"]["converged"]:
-                    notes.insert(0, "最大ステップ数までに構造緩和が収束しませんでした．最後の構造を表示しています．"
-                                    "もう一度構造緩和を実行すると続きから計算できます．")
-                res = {
-                    "converged": out["opt"]["converged"],
-                    "n_steps": len(out["opt"]["trajectory"]),
-                    "trajectory": out["opt"]["trajectory"],
-                    "energy_change_ev": (e_end - e_start) if e_start is not None else None,
-                    "structure": structure, "scf": self.results["scf"],
-                    "saved_xyz": saved, "note": " ".join(notes),
-                    "timing_s": round(out["opt"]["timing_s"], 3),
-                    "revision": structure["revision"],
-                }
-                self.results["optimize"] = res
-                return res
-            raise ValueError(kind)
+            jk = jobkinds.get(kind)
+            if jk is None:
+                raise ValueError(kind)
+            self._ensure_result_keys()
+            if jk.apply is not None:
+                return jk.apply(self, out, job_revision)
+            return self.apply_default(jk, out)
+
+    def apply_default(self, jk, out):
+        """``results[result_key] = out[result_key]`` (with ``revision``); a list
+        result gets the entry appended (with ``id`` = result key + number) and is
+        cut to ``list_max`` entries."""
+        key = jk.result_key
+        if key is None:
+            raise ValueError(jk.kind)
+        res = out[key]
+        if isinstance(res, dict):
+            res["revision"] = self.revision
+        if jk.list_max > 0:
+            n = self._list_ids.get(key, 0) + 1
+            self._list_ids[key] = n
+            if isinstance(res, dict):
+                res["id"] = f"{key}{n}"
+            lst = self.results[key]
+            lst.append(res)
+            del lst[:-jk.list_max]
+        else:
+            self.results[key] = res
+        return res
 
     def state(self, job=None):
         with self.lock:
+            self._ensure_result_keys()
             return {"structure": self.structure, "results": dict(self.results), "job": job}
 
     # --------------------------------------------------------------- cubes
@@ -295,7 +330,7 @@ class Session:
     def clear_scans(self, scan_id=None):
         with self.lock:
             if scan_id is None:
-                self.results["scans"] = []
+                self.drop_result("scans")
             else:
                 self.results["scans"] = [sc for sc in self.results["scans"] if sc["id"] != scan_id]
             return list(self.results["scans"])
@@ -315,9 +350,11 @@ class Session:
 
     def results_json(self):
         with self.lock:
+            self._ensure_result_keys()
             res = dict(self.results)
-            md = res.get("modiagram")
-            if md:
-                res["modiagram"] = {k: v for k, v in md.items() if k != "html"}
-            return json.dumps({"app": "OrbiTUS", "structure": self.structure, "results": res},
+            for key in res:
+                view = jobkinds.json_view(key)
+                if view is not None:
+                    res[key] = view(res[key])
+            return json.dumps({"app": "OrbiTUS", "structure": self.structure, "results": json_part(res)},
                               ensure_ascii=False, indent=1)

@@ -5,6 +5,8 @@ import { state, set, touch, jobRunning, mark } from './store.js';
 import { addLog, toast, showError, confirmDialog } from './ui.js';
 import { debounce } from './format.js';
 import { alignTrajectory } from './geom.js';
+import { freshResults, jobSpec } from './registry.js';
+import { cleanFrame, cleanFrames, frameAt, playFps, customCubeKey } from './frames.js';
 
 export const ctx = { viewer: null, onModResult: null };
 
@@ -47,8 +49,10 @@ export async function loadStructure(body, opts) {
 
 export function loadFile(file) {
   if (!file) return;
-  if (!/\.(xyz|sdf|mol)$/i.test(file.name)) {
-    toast(S.unsupportedFile, { kind: 'error' });
+  // crystals (stage SF): CIF, POSCAR / CONTCAR (any suffix) and *.vasp go to the crystal loader
+  const crystalFile = /\.(cif|vasp|poscar)$/i.test(file.name) || /^(POSCAR|CONTCAR)/i.test(file.name);
+  if (!crystalFile && !/\.(xyz|sdf|mol)$/i.test(file.name)) {
+    toast(S.unsupportedFile.replace('.mol)', '.mol / .cif / POSCAR・CONTCAR)'), { kind: 'error' }); // crystals: stage SF
     return;
   }
   const r = new FileReader();
@@ -65,6 +69,7 @@ export function loadExample(id) {
 export function reapplySymmetry() {
   const s = state.structure;
   if (!s) return;
+  if (s.kind && s.kind !== 'molecule' && !s.example) return; // a crystal has no molecular symmetry options
   // a bundled example is loaded again by its id (keeps its formula and suggested spin)
   if (s.example) {
     loadStructure({ example: s.example }, { keepSettings: true });
@@ -83,19 +88,21 @@ export function applyNewStructure(s, opts) {
   state.estimate = null;
   state.trajStep = null;
   state.scanView = null;
+  state.preview = null;
   if (!opts.keepResults) {
-    state.results = { scf: null, optimize: null, vibration: null, modiagram: null, scans: [] };
+    state.results = freshResults();
     cubeCache.clear();
   }
   if (opts.resetSettings && state.settings) {
-    state.settings = Object.assign({}, state.settings, { charge: 0, spin: s.suggested_spin || 0 });
+    // bundled ions carry their charge (suggested_charge); files and other samples start neutral
+    state.settings = Object.assign({}, state.settings, { charge: s.suggested_charge || 0, spin: s.suggested_spin || 0 });
   }
   if (s.point_group) {
     if (typeof s.point_group.tolerance === 'number') state.tolerance = s.point_group.tolerance;
   }
   if (ctx.viewer) ctx.viewer.setStructure(s, { keepView: !!opts.keepView });
   mark('model_drawn');
-  touch('structure', 'results', 'settings', 'orbital', 'mode', 'trajStep', 'scanView', 'estimate');
+  touch('structure', 'results', 'settings', 'orbital', 'mode', 'trajStep', 'scanView', 'preview', 'estimate');
   scheduleEstimate();
 }
 
@@ -151,6 +158,7 @@ export function showBondLength(r, opts) {
     if (state.mode !== null) stopVibration();
     if (state.orbital) clearOrbital();
     if (state.trajStep !== null) setTrajStep(null);
+    endPreview();
   }
   state.scanView = r;
   ctx.viewer.setCoords(stretched(r), { fast: !!(opts && opts.live) });
@@ -168,7 +176,8 @@ const doEstimate = debounce(async () => {
   const my = ++estSeq;
   set('estimatePending', true);
   try {
-    const r = await api.estimate(state.settings);
+    // the reaction estimates (stage SC) are given only when asked for: the left panel shows them too
+    const r = await api.estimate(state.settings, { reaction: ['tsearch', 'irc'] });
     if (my !== estSeq) return;
     state.estimate = r;
   } catch (e) {
@@ -224,6 +233,8 @@ export function stopDisplays() {
     ctx.viewer.stopVibration();
     ctx.viewer.clearOrbital();
   }
+  leaveCustomGeometry();
+  endPreview();
   orbitalSeq++;
   orbView.loading = false;
   setSpinner(null);
@@ -247,6 +258,8 @@ export async function selectOrbital(sel) {
   }
   if (state.trajStep !== null) setTrajStep(null);
   leaveScanView();
+  endPreview();
+  leaveCustomGeometry();
   state.orbital = { channel: sel.channel, index: sel.index };
   touch('orbital');
   await fetchOrbital();
@@ -255,7 +268,7 @@ export async function selectOrbital(sel) {
 export async function fetchOrbital() {
   const scf = state.results.scf;
   const sel = state.orbital;
-  if (!scf || !sel) return;
+  if (!scf || !sel || sel.custom !== undefined) return;
   const key = `${scfKey(scf)}|${sel.channel}|${sel.index}|${orbView.points}`;
   const my = ++orbitalSeq;
   let cube = cubeCache.get(key);
@@ -265,8 +278,7 @@ export async function fetchOrbital() {
     setSpinner(S.orbitalLoading);
     try {
       cube = await api.orbital(sel.channel, sel.index, orbView.points);
-      cubeCache.set(key, cube);
-      if (cubeCache.size > 48) cubeCache.delete(cubeCache.keys().next().value);
+      rememberCube(key, cube);
     } catch (e) {
       if (my === orbitalSeq) {
         setSpinner(null);
@@ -289,9 +301,212 @@ export async function fetchOrbital() {
   touch('orbital');
 }
 
+function rememberCube(key, cube) {
+  cubeCache.set(key, cube);
+  if (cubeCache.size > 48) cubeCache.delete(cubeCache.keys().next().value);
+}
+
+// ---------------- custom cubes and other geometries (features) ----------------
+
+let customGeometry = false; // the viewer shows the coords given to showCustomCube
+let playback = null; // {timer, raf} of playGeometries
+
+function workingCoords() {
+  return state.structure ? state.structure.atoms.map((a) => [a.x, a.y, a.z]) : null;
+}
+
+function atomCount() {
+  return state.structure && state.structure.atoms ? state.structure.atoms.length : 0;
+}
+
+/** Back to the working geometry if showCustomCube moved the atoms. */
+function leaveCustomGeometry() {
+  if (!customGeometry) return;
+  customGeometry = false;
+  if (ctx.viewer && state.structure) ctx.viewer.setCoords(workingCoords());
+}
+
+function stopPlayback() {
+  if (!playback) return false;
+  const p = playback;
+  playback = null;
+  clearTimeout(p.timer);
+  if (p.raf) cancelAnimationFrame(p.raf);
+  return true;
+}
+
+/** End previewGeometry / playGeometries: working geometry back in the viewer. */
+function endPreview() {
+  stopPlayback();
+  if (state.preview === null) return;
+  state.preview = null;
+  if (ctx.viewer && state.structure) ctx.viewer.setCoords(workingCoords());
+  touch('preview');
+}
+
+/** Leave every other display before a preview geometry is shown. */
+function enterPreview() {
+  stopPlayback();
+  if (state.mode !== null) stopVibration();
+  if (state.orbital) clearOrbital();
+  if (state.trajStep !== null) setTrajStep(null);
+  leaveScanView();
+}
+
+/**
+ * Show an isosurface from a cube text that a feature fetched from its own route, in the
+ * orbital card (title, isovalue / opacity sliders, close). opts: {key, title, subtitle,
+ * load: async () => cubeText, coords?: N×3 Å geometry to show with it, kind?: 'orbital' |
+ * 'density'}. The cube is cached on the page by key (per structure revision). Resolves to
+ * true when the surface is on screen, false when superseded, refused or failed.
+ */
+export async function showCustomCube(opts) {
+  const o = opts || {};
+  if (!ctx.viewer || !state.structure || o.key === undefined || o.key === null || typeof o.load !== 'function') return false;
+  let coords = null;
+  if (o.coords !== undefined && o.coords !== null) {
+    coords = cleanFrame(o.coords, atomCount());
+    if (!coords) {
+      console.warn('showCustomCube: coords must be N×3 for the atoms of the working structure');
+      return false;
+    }
+  }
+  if (state.mode !== null) stopVibration();
+  if (state.trajStep !== null) setTrajStep(null);
+  leaveScanView();
+  endPreview();
+  if (state.orbital) clearOrbital(); // also back to the working geometry
+  const key = String(o.key);
+  state.orbital = {
+    custom: key,
+    title: o.title ? String(o.title) : key,
+    subtitle: o.subtitle ? String(o.subtitle) : '',
+    kind: o.kind === 'density' ? 'density' : 'orbital',
+  };
+  const ck = customCubeKey(key, state.structure.revision);
+  const my = ++orbitalSeq;
+  let cube = cubeCache.get(ck);
+  if (!cube) {
+    orbView.loading = true;
+    touch('orbital');
+    setSpinner(S.orbitalLoading);
+    try {
+      cube = await o.load();
+      if (typeof cube !== 'string' || !cube) throw new Error('showCustomCube: load() gave no cube text');
+      rememberCube(ck, cube);
+    } catch (e) {
+      if (my === orbitalSeq) {
+        setSpinner(null);
+        orbView.loading = false;
+        state.orbital = null;
+        touch('orbital');
+        showError(e);
+      }
+      return false;
+    }
+  }
+  if (my !== orbitalSeq) return false; // superseded or closed meanwhile
+  orbView.loading = false;
+  setSpinner(null);
+  if (coords) {
+    ctx.viewer.setCoords(coords);
+    customGeometry = true;
+  }
+  try {
+    ctx.viewer.showOrbital(cube, { value: orbView.iso, opacity: orbView.opacity });
+  } catch (e) {
+    showError({ message: S.unknownError, detail: String(e && e.stack ? e.stack : e) });
+  }
+  touch('orbital');
+  return true;
+}
+
+/**
+ * Show another geometry of the same atoms in the viewer (scan point, IRC frame, ...);
+ * null restores the working geometry. opts: {label}. Returns true when done.
+ */
+export function previewGeometry(coords, opts) {
+  if (!ctx.viewer || !state.structure) return false;
+  if (coords === null || coords === undefined) {
+    endPreview();
+    return true;
+  }
+  const c = cleanFrame(coords, atomCount());
+  if (!c) {
+    console.warn('previewGeometry: coords must be N×3 for the atoms of the working structure');
+    return false;
+  }
+  enterPreview();
+  state.preview = { label: opts && opts.label ? String(opts.label) : '', playing: false };
+  ctx.viewer.setCoords(c);
+  touch('preview');
+  return true;
+}
+
+/**
+ * Animate geometries of the same atoms (a reaction path): frames = [N×3, ...];
+ * opts {fps = 10, loop = false, onFrame(i), label}. Returns stop(): it halts on the frame
+ * shown; previewGeometry(null) (or a job / new structure / other display) restores the
+ * working geometry. Without loop the last frame stays shown when the pass ends.
+ */
+export function playGeometries(frames, opts) {
+  const o = opts || {};
+  const none = () => {};
+  if (!ctx.viewer || !state.structure) return none;
+  const fr = cleanFrames(frames, atomCount());
+  if (!fr) {
+    console.warn('playGeometries: frames must be N×3 arrays for the atoms of the working structure');
+    return none;
+  }
+  enterPreview();
+  state.preview = { label: o.label ? String(o.label) : '', playing: true };
+  touch('preview');
+  const me = { timer: null, raf: null };
+  playback = me;
+  const t0 = performance.now();
+  let shown = -1;
+  const finish = () => {
+    if (playback === me) playback = null;
+    clearTimeout(me.timer);
+    if (me.raf) cancelAnimationFrame(me.raf);
+    // full redraw once at the end (labels follow the atoms again)
+    if (shown >= 0 && state.preview) {
+      ctx.viewer.setCoords(fr[shown]);
+      state.preview = Object.assign({}, state.preview, { playing: false });
+      touch('preview');
+    }
+  };
+  const tick = () => {
+    if (playback !== me) return;
+    clearTimeout(me.timer);
+    if (me.raf) cancelAnimationFrame(me.raf);
+    me.raf = null;
+    const f = frameAt(performance.now() - t0, fr.length, o.fps, !!o.loop);
+    if (f.index !== shown) {
+      shown = f.index;
+      ctx.viewer.setCoords(fr[shown], { fast: true });
+      if (typeof o.onFrame === 'function') {
+        try { o.onFrame(shown); } catch (e) { console.error(e); }
+      }
+    }
+    if (f.done) {
+      finish();
+      return;
+    }
+    // rAF for smooth frames, a timer where WebKit pauses rAF (occluded window)
+    me.raf = requestAnimationFrame(tick);
+    me.timer = setTimeout(tick, Math.max(16, 1000 / playFps(o.fps)));
+  };
+  tick();
+  return () => {
+    if (playback === me) finish();
+  };
+}
+
 export function clearOrbital() {
   orbitalSeq++;
   ctx.viewer.clearOrbital();
+  leaveCustomGeometry();
   setSpinner(null);
   orbView.loading = false;
   state.orbital = null;
@@ -308,6 +523,7 @@ export function stepOrbital(delta) {
     selectOrbital({ channel: ref.channel, index: ref.index });
     return;
   }
+  if (sel.custom !== undefined) return; // a feature's own cube: no neighbours to step to
   const orbs = scf.orbitals[sel.channel] || [];
   const n = orbs.length;
   const idx = Math.max(1, Math.min(n, sel.index + delta));
@@ -322,6 +538,7 @@ export function selectMode(i) {
   if (state.trajStep !== null) setTrajStep(null);
   if (state.orbital) clearOrbital();
   leaveScanView();
+  endPreview();
   // vibration displacements refer to the working geometry of their revision
   if (state.structure && vib.revision !== state.structure.revision) toast(S.staleStructure);
   state.mode = i;
@@ -361,6 +578,7 @@ export function setTrajStep(k) {
   if (state.mode !== null) stopVibration();
   if (state.orbital) clearOrbital();
   leaveScanView();
+  endPreview();
   k = Math.max(0, Math.min(frames.length - 1, k));
   state.trajStep = k;
   const last = k === frames.length - 1 && state.structure && state.results.optimize.structure &&
@@ -381,11 +599,21 @@ function newJob(id, kind) {
   };
 }
 
+/** Key of a job kind in the estimate (`cost`, `seconds`): meta.estimate_keys[kind] when the
+ * estimate has that entry, else the kind itself (0.2.3 behaviour; identical for the core kinds). */
+export function estimateKey(kind, est) {
+  est = est || state.estimate;
+  const keys = state.meta && state.meta.estimate_keys;
+  const k = keys && keys[kind];
+  return k && est && est.cost && est.cost[k] !== undefined ? k : kind;
+}
+
 export async function runJob(kind, options, opts) {
   if (jobRunning() || !state.structure) return;
   const est = state.estimate;
-  if (!(opts && opts.confirmed) && est && est.cost && est.cost[kind] === 'heavy') {
-    const sec = est.seconds && est.seconds[kind];
+  const ek = estimateKey(kind, est);
+  if (!(opts && opts.confirmed) && est && est.cost && est.cost[ek] === 'heavy') {
+    const sec = est.seconds && est.seconds[ek];
     const time = typeof sec === 'number' ? fmtDuration(sec) : S.heavyTimeUnknown;
     const ok = await confirmDialog(S.heavyTitle, t('heavyBody', { what: S.kindNames[kind], time, hint: est.hint ? est.hint : '' }), S.heavyOk);
     if (!ok) return;
@@ -395,20 +623,17 @@ export async function runJob(kind, options, opts) {
     const r = await api.startJob(kind, settings, options || {});
     state.job = newJob(r.job_id, kind);
     rememberJobSettings(r.job_id, settings);
-    stopDisplaysForJob(kind);
-    if (kind === 'scan') set('tab', 'scan');
+    // a feature's cube or another geometry never stays on screen into a job
+    if (state.orbital && state.orbital.custom !== undefined) clearOrbital();
+    endPreview();
+    const spec = jobSpec(kind);
+    if (spec && spec.onStart) spec.onStart(state.job);
+    if (spec && spec.tabOnStart) set('tab', spec.tabOnStart);
     addLog('stage', `${S.kindNames[kind]} を開始しました (${r.job_id})`);
     touch('job');
     schedulePoll(50);
   } catch (e) {
     showError(e);
-  }
-}
-
-function stopDisplaysForJob(kind) {
-  if (kind === 'optimize' || kind === 'scan') {
-    stopDisplays();
-    if (state.trajStep !== null) setTrajStep(null);
   }
 }
 
@@ -494,8 +719,8 @@ function handleEvent(j, ev) {
       if (ev.attempt > 1) { // 0.2.4: the worker died and the job runs again in safe mode
         j.progress = null; j.scfIters = []; j.geomSteps = []; j.ccIters = []; j.scanPoints = [];
         touch('scanLive');
-        if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
-        if (j.kind === 'scan' && state.structure) showBondLength(null);
+        const again = jobSpec(j.kind);
+        if (again && again.onRetry) again.onRetry(j); // 0.3.0: the feature drops its live data / trial geometry
       }
       j.stage = ev.text;
       addLog('stage', ev.text, ev);
@@ -528,20 +753,17 @@ function handleEvent(j, ev) {
     case 'cc_iter':
       j.ccIters.push({ cycle: ev.cycle, e: ev.e_corr_ha });
       break;
-    case 'scan_point':
-      j.scanPoints.push(ev);
-      addLog('log', `R = ${Number(ev.r).toFixed(4)} Å: E = ${Number(ev.e_tot_ev).toFixed(6)} eV${ev.converged === false ? ' (未収束)' : ''}`, ev);
-      if (state.structure && bondLength(state.structure) !== null) showBondLength(ev.r, { live: true });
-      touch('scanLive');
-      break;
     default:
       break;
   }
+  const spec = jobSpec(j.kind);
+  if (spec && spec.onEvent) spec.onEvent(ev, j);
 }
 
 function finishJob(j, r) {
   j.status = r.status;
-  if (j.kind === 'scan' && state.structure) showBondLength(null); // back to the working geometry
+  const spec = jobSpec(j.kind);
+  if (spec && spec.onFinish) spec.onFinish(j, r);
   if (r.status === 'done') {
     if (j.resumed && r.result) {
       const rs = r.result.settings || (r.result.scf && r.result.scf.settings) || null;
@@ -557,7 +779,6 @@ function finishJob(j, r) {
   } else if (r.status === 'cancelled') {
     addLog('stage', S.jobCancelled);
     toast(S.jobCancelled);
-    if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
   } else {
     let err = r.error || { message: S.jobFailed };
     if (err.detail && j.diagShown && j.diagShown.length) {
@@ -569,36 +790,24 @@ function finishJob(j, r) {
       err = Object.assign({}, err, { detail: detail.trim() });
     }
     showError(err);
-    if (j.kind === 'optimize' && state.structure) ctx.viewer.setCoords(state.structure.atoms.map((a) => [a.x, a.y, a.z]));
   }
   touch('job');
 }
 
+/** Store a finished job's result through its registered job spec (registry.js). */
 export function applyResult(kind, res) {
   if (!res) return;
-  const R = state.results;
-  if (kind === 'scf') {
-    R.scf = res;
-    state.orbital = null;
-    set('tab', 'levels');
-  } else if (kind === 'vibration') {
-    if (res.scf) R.scf = res.scf;
-    R.vibration = res.vibration || null;
-    set('tab', 'vib');
-  } else if (kind === 'optimize') {
-    R.optimize = res;
-    if (res.structure && res.structure.atoms) {
-      applyNewStructure(res.structure, { keepResults: true, keepView: true });
-    }
-    if (res.scf) R.scf = res.scf;
-    set('tab', 'structure');
-  } else if (kind === 'modiagram') {
-    R.modiagram = res;
-    if (ctx.onModResult) ctx.onModResult(res);
-  } else if (kind === 'scan') {
-    R.scans = (R.scans || []).filter((x) => x.id !== res.id).concat([res]).slice(-8);
-    set('tab', 'scan');
+  const spec = jobSpec(kind);
+  if (spec && spec.apply) spec.apply(res, state);
+  else if (spec && spec.resultKey) {
+    const R = state.results;
+    const cur = R[spec.resultKey];
+    if (Array.isArray(cur)) {
+      const list = cur.filter((x) => x.id !== res.id).concat([res]);
+      R[spec.resultKey] = spec.listMax ? list.slice(-spec.listMax) : list;
+    } else R[spec.resultKey] = res;
   }
+  if (spec && spec.tab) set('tab', spec.tab);
   touch('results', 'orbital');
 }
 

@@ -1,0 +1,48 @@
+/* Stage SA: views IR / Raman / thermochemistry of the tab 「振動準位」 */
+.vib-views { flex: 0 0 auto; margin-bottom: 8px; }
+.vib-view-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 10px; }
+.vs-content { display: flex; flex-direction: column; }
+.vs-intro { font-size: 13.5px; color: var(--ink-2); margin: 0 0 8px; line-height: 1.55; }
+.vs-note { font-size: 12.5px; color: var(--muted); margin: 4px 0; line-height: 1.5; }
+.vs-h { margin: 12px 0 4px; font-size: 14px; color: var(--ink-2); }
+.vs-ctl { margin-bottom: 4px; }
+.vs-lbl { font-size: 13px; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.vs-range { width: 120px; accent-color: var(--accent); }
+.vs-val { font-size: 13px; min-width: 62px; }
+.vs-ctl input.vs-num, input.vs-num { width: 84px; flex: 0 0 auto; height: 28px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 13.5px; }
+.vs-unit { font-size: 13px; color: var(--muted); }
+.vs-chart { position: relative; height: 260px; flex: 0 0 auto; border: 1px solid var(--line-soft); border-radius: 8px; background: #fff; overflow: hidden; }
+.vs-chart-t { height: 240px; }
+.vs-info { font-size: 13px; color: var(--ink-2); margin: 2px 0 2px; line-height: 1.5; }
+.vs-warn { color: var(--warn); font-weight: 600; }
+.vs-tbl { max-height: 260px; }
+.vs-marks { white-space: nowrap; }
+.vs-strike { text-decoration: line-through; }
+.vs-pre { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; background: #FBFCFC; margin-bottom: 8px; }
+.vs-run-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vs-run-info { font-size: 13px; color: var(--muted); }
+.vs-sel { border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 10px; background: #FBFCFC; }
+.vs-sel-head { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-bottom: 4px; }
+table.vs-sel-table td, table.vs-sel-table th { white-space: normal; }
+.vs-fn { color: var(--ink-2); font-size: 12.5px; }
+.vs-msg { font-size: 14px; color: var(--muted); margin: 16px 4px; }
+.vs-thermo-head { display: flex; flex-wrap: wrap; gap: 2px 16px; font-size: 14px; margin: 6px 0; align-items: baseline; }
+.vs-thermo-head .sub { color: var(--muted); font-size: 13px; }
+table.vs-thermo { margin-bottom: 4px; }
+table.vs-thermo td.l { white-space: normal; }
+table.data tr.vs-total td { border-top: 1px solid var(--line); font-weight: 600; }
+.vs-rot { margin-top: 2px; }
+/* compact mode table: fits the 390 px panel (units in a caption, irrep in the mode column) */
+table.vs-table th, table.vs-table td { padding: 3px 4px; font-size: 12.5px; white-space: nowrap; }
+table.vs-table td.vs-mode { white-space: normal; min-width: 64px; }
+.vs-irrep { color: var(--ink-2); }
+.vs-units { margin: 0 0 4px; }
+.vs-approx { color: var(--warn); font-weight: 700; margin-left: 1px; cursor: help; }
+td.vs-approx-val { color: var(--warn); }
+.vs-approx-note { color: var(--ink-2); border-left: 3px solid var(--warn); padding-left: 6px; }
+/* thermo inputs and tables */
+.vs-input-err { font-size: 12.5px; color: var(--danger, #C0392B); margin: 0 0 4px; }
+input.vs-num.vs-bad { border-color: var(--danger, #C0392B); outline: 2px solid rgba(192, 57, 43, 0.25); }
+.vs-cond { font-size: 13px; color: var(--ink-2); margin: 2px 0 6px; }
+.vs-cond-old { background: var(--warn-soft); border-radius: 6px; padding: 2px 6px; }
+table.vs-thermo th, table.vs-thermo td { padding: 3px 6px; font-size: 12.5px; }

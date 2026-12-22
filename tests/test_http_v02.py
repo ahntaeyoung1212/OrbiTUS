@@ -20,7 +20,7 @@ def _load(server, example):
 def test_meta_theories_and_version(server):
     st, m = server.get("/api/meta")
     assert st == 200
-    assert m["app"]["version"] == "0.2.4"
+    assert m["app"]["version"] == "0.3.0"
     ids = [t["id"] for t in m["theories"]]
     assert ids == ["hf", "dft", "mp2", "ccsd", "ccsd_t"]
     t = {x["id"]: x for x in m["theories"]}
@@ -89,7 +89,10 @@ def test_posthf_vibration_and_estimate(server):
     assert st == 400 and r["error"]["code"] == "posthf_hessian"
     st, e = server.post("/api/estimate", {"settings": {"theory": "ccsd_t", "basis": "cc-pvdz"}})
     assert st == 200 and e["ok"]
-    assert set(e["cost"]) == {"scf", "optimize", "vibration", "scan"}
+    core = {"scf", "optimize", "vibration", "scan"}
+    from orbitus.engine import options as _options
+    # the core keys, plus only the estimates registered by features (0.3)
+    assert set(e["cost"]) >= core and set(e["cost"]) - core <= set(_options.ESTIMATES)
     assert e["theory_label"] == "CCSD(T)"
     st, e1 = server.post("/api/estimate", {"settings": {"basis": "cc-pvdz"}})
     assert e["seconds"]["scf"] > e1["seconds"]["scf"]

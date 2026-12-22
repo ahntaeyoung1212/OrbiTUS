@@ -37,7 +37,7 @@ sub, sup { font-size: 0.72em; line-height: 0; }
 .num, td.num, .tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 [hidden] { display: none !important; }
 
-#app { display: flex; flex-direction: column; height: 100vh; min-height: 680px; min-width: 1080px; }
+#app { display: flex; flex-direction: column; height: 100vh; min-height: 600px; min-width: 1080px; }
 
 /* ---------- header ---------- */
 #header {
@@ -193,6 +193,9 @@ details.adv summary { cursor: pointer; font-size: 13.5px; font-weight: 600; colo
 .action .a-title { font-weight: 700; font-size: 15.5px; }
 .action .a-desc { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
 .action.done .a-num { background: var(--accent-dark); }
+/* 0.3: collapsible 「発展」 section (only rendered when advanced actions are registered) */
+details.adv-actions { margin-top: 14px; }
+details.adv-actions > summary.sec-title { cursor: pointer; }
 
 .jobcard { position: -webkit-sticky; position: sticky; top: -14px; z-index: 3; margin: 4px 0 14px; border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; background: #F1FAF5; }
 .jobcard .jc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -281,7 +284,11 @@ svg.plot { display: block; overflow: visible; }
 .drop-box { border: 3px dashed var(--accent); border-radius: 18px; padding: 40px 60px; background: #fff; font-size: 22px; font-weight: 700; color: var(--accent-dark); }
 
 /* ---------- tabs ---------- */
-.tabs { display: flex; border-bottom: 1px solid var(--line); flex: 0 0 auto; padding: 0 8px; }
+.tabs { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); flex: 0 0 auto; padding: 0 8px; }
+.tab-row { display: flex; flex-wrap: wrap; }
+/* 0.3: second row for result tabs (registerTab with visible(), or row: 'extra') */
+.tab-row-extra { justify-content: flex-start; gap: 0 14px; border-top: 1px solid var(--line-soft); }
+.tabs .tab-row-extra button { flex: 0 0 auto; }
 .tabs button {
   flex: 1 1 auto; border: 0; background: transparent; padding: 12px 3px 10px; cursor: pointer; white-space: nowrap;
   font-size: 14.5px; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; position: relative;
@@ -291,14 +298,18 @@ svg.plot { display: block; overflow: visible; }
 .tabs button .dot { position: absolute; top: 9px; margin-left: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tab-pages { flex: 1 1 auto; min-height: 0; position: relative; }
 .tab-page { position: absolute; inset: 0; overflow-y: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; }
-.tab-page.fill { overflow: hidden; }
+/* fill: the content fits the height; in a low window it keeps its minimum heights and the page scrolls */
+.tab-page.fill { overflow-x: hidden; }
 
 .empty-state { margin: 40px 10px; text-align: center; color: var(--muted); font-size: 15px; line-height: 1.7; }
 
 /* summary block */
 .summary { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; margin-bottom: 8px; flex: 0 0 auto; }
-.summary .k { color: var(--muted); min-width: 0; }
-.summary .k .nw { white-space: nowrap; }
+.summary .k { color: var(--muted); }
+/* a long value squeezes the label column to its min-content (so no min-width: 0 here): a whole word, not one kanji
+   (labels still break at spaces, parentheses and 「，」) */
+.summary .k, .kv .k { word-break: keep-all; }
+.summary .nw, .kv .nw, .vs-sel-head .nw { white-space: nowrap; }
 /* number + unit stay together; the secondary (Hartree) value drops below as one unit */
 .summary .num { white-space: nowrap; display: inline-block; }
 .summary .v { font-variant-numeric: tabular-nums; }
@@ -363,6 +374,8 @@ svg.plot { display: block; overflow: visible; }
 
 /* vibration diagram */
 .vlab { cursor: pointer; }
+.vib-note { font-size: 12px; fill: var(--muted); }
+.diagram-box svg.vib-svg { touch-action: auto; }
 .vlab:hover .lab { fill: var(--accent-dark); }
 .lab-irrep { fill: var(--ink-2); }
 .badge rect { stroke-width: 1.2; }

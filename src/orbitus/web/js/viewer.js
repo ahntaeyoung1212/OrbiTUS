@@ -2,8 +2,25 @@
 import { fmt } from './format.js';
 import { dist, angle } from './geom.js';
 import { isoMesh } from './isosurface.js';
+import { crystalDisplay } from './crystal-viewer.js';
 
 const ACCENT = '#06A654';
+
+/** Dihedral a-b-c-d in degrees, (-180, 180] (measurement picks). */
+function dihedralDeg(a, b, c, d) {
+  const s = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+  const cr = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const dt = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const b0 = s(a, b);
+  const b1 = s(c, b);
+  const b2 = s(d, c);
+  const n1 = Math.sqrt(dt(b1, b1)) || 1;
+  const u = b1.map((x) => x / n1);
+  const v = s(b0, u.map((x) => x * dt(b0, u)));
+  const w = s(b2, u.map((x) => x * dt(b2, u)));
+  const phi = (Math.atan2(dt(cr(u, v), w), dt(v, w)) * 180) / Math.PI;
+  return phi <= -180 + 1e-9 ? 180 : phi;
+}
 const POS_COLOR = '#F2C200'; // positive lobe: yellow (VESTA convention)
 const NEG_COLOR = '#1F5FD1'; // negative lobe: blue
 const ARROW_COLOR = '#D9480F';
@@ -89,6 +106,13 @@ export class Viewer {
       this.v.render();
       return;
     }
+    this.crystal = null;
+    if (structure.kind === 'crystal') {
+      // stage SF: the shown cell(s), the periodic images and the cell edges (crystal-viewer.js)
+      this.crystalSrc = structure;
+      this.crystal = crystalDisplay(structure, this.crystalOpts || {});
+      structure = { atoms: this.crystal.atoms, bonds: this.crystal.bonds, name: structure.name };
+    }
     this.elements = structure.atoms.map((a) => a.el);
     this.atoms = structure.atoms.map((a) => [a.x, a.y, a.z]);
     this.bonds = structure.bonds || [];
@@ -97,9 +121,33 @@ export class Viewer {
     this.model.setClickable({}, true, (atom) => this.onAtomClick(atom));
     this.drawLabels();
     this.drawAxes();
+    if (this.crystal) this.drawCell();
     if (!opts.keepView) this.defaultView();
+    if (this.crystal && !opts.keepView) { // the whole cell on screen, centred
+      const pts = this.crystal.edges.flat().map((p) => ({ x: p[0], y: p[1], z: p[2] }));
+      const c = ['x', 'y', 'z'].map((k) => pts.reduce((acc, p) => acc + p[k], 0) / pts.length);
+      const cur = this.v.getView();
+      this.v.setView([-c[0], -c[1], -c[2]].concat(cur.slice(3)));
+      this.fitView(pts, 0.75);
+    }
     this.orbitalFitted = !!opts.keepView;
     this.v.render();
+  }
+
+  /** Crystal display options {cell: 'primitive'|'conventional', images, repeat: 1|2}; redraws. */
+  setCrystalOptions(opts) {
+    this.crystalOpts = Object.assign({}, this.crystalOpts || {}, opts || {});
+    if (this.crystal && this.crystalSrc) this.setStructure(this.crystalSrc, { keepView: !!(opts && opts.keepView) });
+  }
+
+  /** The edges of the shown cell(s) as thin grey cylinders. */
+  drawCell() {
+    for (const [p, q] of this.crystal.edges) {
+      this.v.addCylinder({
+        start: { x: p[0], y: p[1], z: p[2] }, end: { x: q[0], y: q[1], z: q[2] },
+        radius: 0.025, color: '#555555', fromCap: 1, toCap: 1,
+      });
+    }
   }
 
   applyStyle() {
@@ -280,12 +328,13 @@ export class Viewer {
     const i = atom.index;
     if (i === undefined || i === null) return;
     const last = this.picks[this.picks.length - 1];
-    if (last === i || this.picks.length >= 3) {
+    if (last === i || this.picks.length >= 4) {
       this.picks = [];
     }
     if (last === i) {
       this.clearPickMarks();
       this.v.render();
+      this.notifyPicks();
       return;
     }
     if (this.picks.length === 0) this.clearPickMarks();
@@ -315,7 +364,48 @@ export class Viewer {
         inFront: true, alignment: 'bottomCenter', font: 'sans-serif',
       }) });
     }
+    if (n === 4) {
+      const [a, b, c, d] = this.picks.map((k) => this.atoms[k]);
+      this.measureObjs.push({ kind: 'label', obj: this.v.addLabel(`${fmt(dihedralDeg(a, b, c, d), 2)}°`, {
+        position: { x: (b[0] + c[0]) / 2, y: (b[1] + c[1]) / 2, z: (b[2] + c[2]) / 2 },
+        fontSize: 13, fontColor: '#ffffff', backgroundColor: '#5B3FA8', backgroundOpacity: 0.92,
+        inFront: true, alignment: 'topCenter', font: 'sans-serif',
+      }) });
+    }
     if (this.cb.onMeasure) this.cb.onMeasure(this.picks.slice());
+    this.v.render();
+    this.notifyPicks();
+  }
+
+  /** Picked atoms (0-based, in click order; up to 4). */
+  getPicks() {
+    return this.picks.slice();
+  }
+
+  /** fn(picks) after every pick change (also when the picks are cleared); returns an unsubscribe function. */
+  addPickListener(fn) {
+    if (!this.pickListeners) this.pickListeners = new Set();
+    this.pickListeners.add(fn);
+    return () => this.pickListeners.delete(fn);
+  }
+
+  notifyPicks() {
+    if (!this.pickListeners) return;
+    for (const fn of Array.from(this.pickListeners)) {
+      try { fn(this.picks.slice()); } catch (e) { console.error(e); }
+    }
+  }
+
+  /** Mark the given atoms as picked (e.g. chosen from lists in a dialog), without measuring labels. */
+  showPicks(indices) {
+    this.clearPickMarks();
+    this.picks = [];
+    for (const i of indices || []) {
+      const p = this.atoms[i];
+      if (!p) continue;
+      this.picks.push(i);
+      this.pickObjs.push(this.v.addSphere({ center: { x: p[0], y: p[1], z: p[2] }, radius: 0.5, color: ACCENT, opacity: 0.45 }));
+    }
     this.v.render();
   }
 
@@ -331,8 +421,10 @@ export class Viewer {
       else this.v.removeLabel(o.obj);
     }
     this.measureObjs = [];
+    const had = this.picks.length > 0;
     this.picks = [];
     if (this.v) this.v.render();
+    if (had) this.notifyPicks();
   }
 
   // ---------- orbital ----------

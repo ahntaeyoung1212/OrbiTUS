@@ -11,8 +11,9 @@ import os
 
 from . import xyzio
 
-DEFAULT_SETTINGS = {"theory": "hf", "xc": "b3lyp", "basis": "sto-3g",
-                    "charge": 0, "spin": 0, "method": "auto"}
+# Molecule defaults of the registered settings (filled by register_setting below,
+# in registration order: theory, xc, basis, charge, spin, method, then features).
+DEFAULT_SETTINGS: dict = {}
 DEFAULT_TOLERANCE = 0.1
 
 # (id, label, group, note)
@@ -90,18 +91,24 @@ EXAMPLE_GROUPS = [
     ("aromatic", "芳香族と複素環"),
     ("functional", "官能基をもつ有機分子"),
     ("bio", "生体に関わる分子"),
+    ("complex", "遷移金属錯体"),
+    ("dimer", "分子間相互作用 (二量体)"),
+    ("reaction", "反応と遷移状態"),
+    ("shape", "形を変えた構造 (相関図の相手)"),
     ("atom", "原子"),
 ]
 EXAMPLE_GROUP_IDS = [g[0] for g in EXAMPLE_GROUPS]
 
 
-def _ex(eid, label, group, name_en, formula=None, spin=None, featured=False):
+def _ex(eid, label, group, name_en, formula=None, spin=None, featured=False, charge=0):
     """One bundled example. The file is data/examples/<id>.xyz. ``formula``
     overrides the displayed formula (Hill order is unusual for many inorganic
     molecules, e.g. H2O4S); ``spin`` overrides the suggested 2S (triplet O2,
-    B2, S2); ``featured`` examples are also shown on the start screen."""
+    B2, S2); ``charge`` is the charge of an ion, set on the page when the sample is
+    loaded (``suggested_charge`` of the structure); ``featured`` examples are also
+    shown on the start screen."""
     return {"id": eid, "label": label, "group": group, "name_en": name_en, "file": eid + ".xyz",
-            "formula": formula, "spin": spin, "featured": bool(featured)}
+            "formula": formula, "spin": spin, "featured": bool(featured), "charge": int(charge)}
 
 
 # Sources: the 31 examples of 0.2.2 (hand-made, unchanged); the new
@@ -199,6 +206,7 @@ EXAMPLES = [
     _ex("propyne", "プロピン", "hydrocarbon", "Propyne"),
     _ex("cubane", "キュバン", "hydrocarbon", "Cubane"),
     _ex("adamantane", "アダマンタン", "hydrocarbon", "Adamantane"),
+    _ex("CH3", "メチルラジカル (スピン 1)", "hydrocarbon", "Methyl radical"),
     # aromatic
     _ex("C6H6", "ベンゼン", "aromatic", "Benzene", featured=True),
     _ex("toluene", "トルエン", "aromatic", "Toluene"),
@@ -243,6 +251,35 @@ EXAMPLES = [
     _ex("cytosine", "シトシン", "bio", "Cytosine"),
     _ex("glucose", "β-D-グルコース", "bio", "beta-D-Glucopyranose"),
     _ex("caffeine", "カフェイン", "bio", "Caffeine"),
+    # 0.3.0: transition-metal complexes (stage SL; idealised, not optimised; B3LYP/def2-SVP recommended)
+    _ex("TiF6_2minus", "ヘキサフルオロチタン酸イオン (電荷 −2)", "complex", "Hexafluorotitanate(IV) ion",
+        formula="TiF6", charge=-2),
+    _ex("CrCO6", "クロムヘキサカルボニル", "complex", "Chromium hexacarbonyl", formula="Cr(CO)6"),
+    _ex("NiCO4", "テトラカルボニルニッケル", "complex", "Tetracarbonylnickel", formula="Ni(CO)4"),
+    _ex("PtCl4_2minus", "テトラクロリド白金酸イオン (電荷 −2，def2 基底で)", "complex", "Tetrachloroplatinate(II) ion",
+        formula="PtCl4", charge=-2),
+    _ex("NiCN4_2minus", "テトラシアニドニッケル酸イオン (電荷 −2)", "complex", "Tetracyanonickelate(II) ion",
+        formula="Ni(CN)4", charge=-2),
+    _ex("CoNH36_3plus", "ヘキサアンミンコバルトイオン (電荷 +3)", "complex", "Hexaamminecobalt(III) ion",
+        formula="Co(NH3)6", charge=3),
+    _ex("FeH2O6_2plus", "ヘキサアクア鉄イオン (電荷 +2，スピン 4)", "complex", "Hexaaquairon(II) ion",
+        formula="Fe(H2O)6", charge=2, spin=4),
+    # 0.3.0: weakly bound dimers (stage SBd; hand-built, not optimised: the minimum is found with ⑤ 走査)
+    _ex("Ar2", "アルゴン二量体 (極小は ⑤ 走査で)", "dimer", "Argon dimer"),
+    _ex("CH4_dimer", "メタン二量体", "dimer", "Methane dimer", formula="(CH4)2"),
+    _ex("H2O_dimer", "水二量体 (水素結合)", "dimer", "Water dimer", formula="(H2O)2"),
+    _ex("C6H6_dimer_T", "ベンゼン二量体 (T 字形)", "dimer", "Benzene dimer, T-shaped", formula="(C6H6)2"),
+    # 0.3.0: transition-state guesses and scan examples (stage SC)
+    _ex("HCN_HNC_TS", "HCN ⇄ HNC の遷移状態の初期構造", "reaction", "HCN-HNC transition state guess"),
+    _ex("NH3_planar", "平面アンモニア (反転の遷移状態)", "reaction", "Ammonia, planar"),
+    _ex("C2H6_eclipsed", "重なり形エタン (回転の遷移状態)", "reaction", "Ethane, eclipsed"),
+    _ex("SN2_ClCH3Cl_TS", "SN2 反応 Cl⁻ + CH3Cl の遷移状態の初期構造 (電荷 −1)", "reaction",
+        "SN2 transition state guess Cl-CH3-Cl", formula="ClCH3Cl", charge=-1),
+    # 0.3.0: second structures for correlation diagrams (stages SE, SD)
+    _ex("CH4_planar", "平面正方形のメタン", "shape", "Methane, square planar"),
+    _ex("H2O_linear", "直線形の水", "shape", "Water, linear"),
+    _ex("SF6_elongated", "軸方向に伸ばした六フッ化硫黄", "shape", "Sulfur hexafluoride, elongated"),
+    _ex("C2H4_twisted", "90° ねじれたエチレン", "shape", "Ethylene, twisted by 90 degrees"),
     # atom
     _ex("H", "水素原子 (スピン 1)", "atom", "Hydrogen atom"),
     _ex("He", "ヘリウム原子", "atom", "Helium atom"),
@@ -278,12 +315,18 @@ def example_formula(example_id: str, symbols) -> str:
     return (e and e["formula"]) or xyzio.display_formula(symbols)
 
 
+def example_charge(example_id: str) -> int:
+    """Charge of an example (0 except for the ions)."""
+    e = _EXAMPLE_BY_ID.get(example_id)
+    return int(e["charge"]) if e else 0
+
+
 def example_spin(example_id: str, symbols) -> int:
-    """Suggested 2S of an example: the explicit one, else suggested_spin."""
+    """Suggested 2S of an example: the explicit one, else suggested_spin (with its charge)."""
     e = _EXAMPLE_BY_ID.get(example_id)
     if e and e["spin"] is not None:
         return int(e["spin"])
-    return xyzio.suggested_spin(symbols, 0)
+    return xyzio.suggested_spin(symbols, example_charge(example_id))
 
 
 def example_list():
@@ -296,7 +339,7 @@ def example_list():
         f = example_formula(e["id"], symbols)
         out.append({"id": e["id"], "label": e["label"], "group": e["group"], "name_en": e["name_en"],
                     "featured": e["featured"], "formula": f, "formula_html": xyzio.formula_html(f),
-                    "natoms": len(symbols)})
+                    "natoms": len(symbols), "charge": e["charge"]})
     return out
 
 
@@ -345,28 +388,120 @@ class SettingsError(ValueError):
         self.detail = detail
 
 
-def normalize_settings(settings: dict | None) -> dict:
-    """Fill defaults, lower-case the ids and check the types. Raises SettingsError."""
-    s = dict(DEFAULT_SETTINGS)
+# ------------------------------------------------------------ setting registry
+#
+# A calculation setting = key, default, normalize(value, settings) -> value
+# (raise SettingsError to refuse), and the structure kinds it belongs to.
+# normalize_settings fills the defaults, drops unknown keys and calls the
+# normalizers in registration order (``settings`` is the dict being built:
+# earlier keys are already normalised).
+
+class Setting:
+    __slots__ = ("key", "default", "normalize", "structure_kinds")
+
+    def __init__(self, key, default, normalize=None, structure_kinds=("molecule",)):
+        self.key = key
+        self.default = default
+        self.normalize = normalize
+        self.structure_kinds = tuple(structure_kinds)
+
+
+SETTINGS: list = []
+
+
+def register_setting(key: str, default, normalize=None, structure_kinds=("molecule",)) -> Setting:
+    """Add a calculation setting (a key registered again replaces the old entry in place)."""
+    f = Setting(key, default, normalize, structure_kinds)
+    for i, old in enumerate(SETTINGS):
+        if old.key == key:
+            SETTINGS[i] = f
+            break
+    else:
+        SETTINGS.append(f)
+    if "molecule" in f.structure_kinds:
+        DEFAULT_SETTINGS[key] = default
+    else:
+        DEFAULT_SETTINGS.pop(key, None)
+    return f
+
+
+def unregister_setting(key: str) -> None:
+    """Remove a setting (used by tests)."""
+    SETTINGS[:] = [f for f in SETTINGS if f.key != key]
+    DEFAULT_SETTINGS.pop(key, None)
+
+
+def setting_keys(structure_kind: str = "molecule") -> list:
+    return [f.key for f in SETTINGS if structure_kind in f.structure_kinds]
+
+
+def structure_kinds() -> list:
+    out = []
+    for f in SETTINGS:
+        for k in f.structure_kinds:
+            if k not in out:
+                out.append(k)
+    return out
+
+
+def default_settings(structure_kind: str = "molecule") -> dict:
+    return {f.key: f.default for f in SETTINGS if structure_kind in f.structure_kinds}
+
+
+def _norm_theory(v, s):
+    v = str(v).lower()
+    v = THEORY_ALIASES.get(v, v)
+    if v not in THEORY_IDS:
+        raise SettingsError("bad_settings", f"理論「{v}」は使えません．{', '.join(THEORY_IDS)} から選んでください．")
+    return v
+
+
+def _norm_id(v, s):
+    return str(v).strip().lower()
+
+
+def _norm_int(v, s):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        raise SettingsError("bad_settings", "電荷とスピンは整数で指定してください．")
+
+
+def _norm_spin(v, s):
+    v = _norm_int(v, s)
+    if v < 0:
+        raise SettingsError("bad_spin", "スピン 2S は 0 以上の整数です．")
+    return v
+
+
+def _norm_method(v, s):
+    v = str(v).strip().lower()
+    if v not in METHOD_IDS:
+        raise SettingsError("bad_settings", f"計算方法「{v}」は使えません．")
+    return v
+
+
+register_setting("theory", "hf", _norm_theory)
+register_setting("xc", "b3lyp", _norm_id)
+register_setting("basis", "sto-3g", _norm_id)
+register_setting("charge", 0, _norm_int)
+register_setting("spin", 0, _norm_spin)
+register_setting("method", "auto", _norm_method)
+
+
+def normalize_settings(settings: dict | None, structure_kind: str = "molecule") -> dict:
+    """Fill defaults, lower-case the ids and check the types. Raises SettingsError.
+
+    Only the keys registered for ``structure_kind`` are kept.
+    """
+    fields = [f for f in SETTINGS if structure_kind in f.structure_kinds]
+    s = {f.key: f.default for f in fields}
     for k, v in (settings or {}).items():
         if k in s and v is not None:
             s[k] = v
-    s["theory"] = str(s["theory"]).lower()
-    s["theory"] = THEORY_ALIASES.get(s["theory"], s["theory"])
-    if s["theory"] not in THEORY_IDS:
-        raise SettingsError("bad_settings", f"理論「{s['theory']}」は使えません．{', '.join(THEORY_IDS)} から選んでください．")
-    s["basis"] = str(s["basis"]).strip().lower()
-    s["xc"] = str(s["xc"]).strip().lower()
-    s["method"] = str(s["method"]).strip().lower()
-    if s["method"] not in METHOD_IDS:
-        raise SettingsError("bad_settings", f"計算方法「{s['method']}」は使えません．")
-    try:
-        s["charge"] = int(s["charge"])
-        s["spin"] = int(s["spin"])
-    except (TypeError, ValueError):
-        raise SettingsError("bad_settings", "電荷とスピンは整数で指定してください．")
-    if s["spin"] < 0:
-        raise SettingsError("bad_spin", "スピン 2S は 0 以上の整数です．")
+    for f in fields:
+        if f.normalize is not None:
+            s[f.key] = f.normalize(s[f.key], s)
     return s
 
 
@@ -515,9 +650,40 @@ def estimate_times(nao: int, natoms: int, theory: str, unrestricted: bool, nelec
             "scan": t_scan * SAFETY}
 
 
-def cost_summary(nao: int, natoms: int, settings: dict, nelec: int | None = None, n_scan: int = 21):
+# Registered estimates (features): key -> fn(ctx) -> seconds or None.
+ESTIMATES: dict = {}
+
+
+def register_estimate(key: str, fn) -> None:
+    """Add an entry to the cost summary of ``/api/estimate`` (``cost[key]``, ``seconds[key]``).
+
+    ``fn(ctx)`` returns the seconds on the calibration machine *without* the
+    safety factor (cost_summary multiplies by SAFETY and classifies with the
+    same thresholds as the core keys), or None for "no estimate" (key left out).
+    ``ctx`` = ``{"nao", "natoms", "nelec", "settings", "n_scan", "unrestricted",
+    "request" (the JSON body of /api/estimate, read your own numbers there),
+    "times" (core keys scf/optimize/vibration/scan, safety included, as reported),
+    "raw_times" (the same without the safety factor)}``.
+    """
+    ESTIMATES[str(key)] = fn
+
+
+def unregister_estimate(key: str) -> None:
+    ESTIMATES.pop(key, None)
+
+
+def cost_summary(nao: int, natoms: int, settings: dict, nelec: int | None = None, n_scan: int = 21,
+                 request: dict | None = None):
     unrestricted = resolve_method(settings) == "unrestricted"
     t = estimate_times(nao, natoms, settings["theory"], unrestricted, nelec, n_scan)
+    core = dict(t)
+    for key, fn in list(ESTIMATES.items()):
+        ctx = {"nao": nao, "natoms": natoms, "nelec": nelec, "settings": settings, "n_scan": n_scan,
+               "unrestricted": unrestricted, "request": dict(request or {}), "times": dict(core),
+               "raw_times": {k: v / SAFETY for k, v in core.items()}}
+        sec = fn(ctx)
+        if sec is not None:
+            t[key] = float(sec) * SAFETY
     cost = {k: _class(v) for k, v in t.items()}
     # one short sentence: size + the heaviest relevant step, qualitatively
     # (the UI shows the seconds itself)

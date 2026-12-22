@@ -1,0 +1,4 @@
+/* Feature `dispersion` (stage SBd): remarks under the 「分散力補正」 control. */
+.setting-ctl .disp-remark { color: var(--ink-2); }
+.setting-ctl .disp-remark.disp-warn { color: var(--warn); font-weight: 600; }
+.setting-ctl .disp-last { color: var(--ink-2); }

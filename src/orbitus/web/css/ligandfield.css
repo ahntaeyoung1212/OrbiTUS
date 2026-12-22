@@ -1,0 +1,95 @@
+/* 配位子場 feature (stage SL): interaction diagram, d splitting, fragment dialog. */
+
+/* ---------- tab layout ---------- */
+.lf-page { gap: 0; }
+.lf-head { flex: 0 0 auto; display: flex; margin-bottom: 8px; }
+.lf-viewseg { width: 300px; }
+.lf-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.lf-view[hidden] { display: none; }
+.lf-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.lf-content[hidden] { display: none; }
+.lf-scroll { overflow-y: auto; }
+.lf-summary .sub { color: var(--muted); font-size: 13px; }
+.lf-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.lf-tools { flex-wrap: wrap; row-gap: 4px; }
+.lf-spacer { flex: 1 1 auto; }
+.lf-thr-box { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); margin-left: 8px; }
+.lf-thr { width: 120px; }
+.lf-thr-val { min-width: 36px; font-variant-numeric: tabular-nums; }
+.lf-box { min-height: 320px; }
+.lf-hint { flex: 0 0 auto; font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+
+/* ---------- interaction diagram ---------- */
+.lf-col-title { font-size: 14.5px; font-weight: 700; fill: var(--ink); }
+.lf-col-sub { font-size: 12px; fill: var(--muted); }
+.lf-lab { font-size: 12.5px; fill: var(--ink); stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.lf-lab.lab-sel { fill: var(--accent-dark); font-weight: 700; }
+.lf-frac { font-size: 10.5px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lf-link { pointer-events: none; }
+
+/* ---------- d splitting ---------- */
+.lf-sbox { flex: 0 0 auto; height: 420px; min-height: 300px; }
+.lf-ssvg { cursor: default; }
+.lf-ssvg .hit { cursor: pointer; }
+.lf-bary { stroke-dasharray: none; }
+.lf-dash { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.lf-small { font-size: 11.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.lf-split-lab { font-size: 14px; }
+.lf-table { margin-top: 10px; flex: 0 0 auto; }
+.lf-table tr.clickable { cursor: pointer; }
+.lf-caution { flex: 0 0 auto; margin-top: 10px; border: 1px solid #F3D19A; background: var(--warn-soft); border-radius: 7px; padding: 6px 10px; font-size: 13px; line-height: 1.55; }
+.lf-caution-title { font-weight: 700; color: var(--warn); }
+.lf-caution ol { margin: 2px 0 0; padding-left: 20px; }
+.lf-notes { flex: 0 0 auto; font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+/* ---------- dialog ---------- */
+.lf-dialog { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.lf-seg { width: 320px; }
+.lf-panel[hidden] { display: none; }
+.lf-panel .note { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+.lf-ligands { display: flex; flex-direction: column; gap: 4px; }
+.lf-lig-row { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; gap: 8px; }
+.lf-lig-n { color: var(--ink-2); font-size: 13px; }
+.lf-lig-q { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.lf-num { width: 56px; height: 28px; font-size: 14px; text-align: right; padding: 0 6px; }
+.lf-num.lf-missing { border-color: var(--danger); background: var(--danger-soft); }
+.lf-atoms { display: flex; flex-wrap: wrap; gap: 2px 10px; max-height: 150px; overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 6px; padding: 6px 8px; }
+.lf-atom { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; min-width: 62px; cursor: pointer; }
+.lf-pickrow { margin-top: 6px; }
+.lf-frows { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.lf-frow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.lf-frow label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ink-2); }
+.lf-tag { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; color: #fff; font-weight: 700; font-size: 13px; }
+.lf-tag-A { background: #2F6FB5; }
+.lf-tag-B { background: #D9822B; }
+.lf-fname { min-width: 90px; font-weight: 700; }
+.lf-finfo { color: var(--muted); font-size: 13px; }
+.lf-sum { font-size: 13.5px; }
+.lf-sum.ok b { color: var(--accent-dark); }
+.lf-sum.bad b { color: var(--danger); }
+.lf-dialog .note { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.lf-dialog .estimate[hidden] { display: none; }
+.lf-halo { stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.lf-dialog input.lf-num { width: 64px; flex: 0 0 auto; height: 28px; }
+.lf-frow label, .lf-lig-q { white-space: nowrap; }
+.lf-lig-row { grid-template-columns: 110px 1fr auto; }
+.lf-atom input { width: 15px; height: 15px; }
+.lf-off { font-size: 11.5px; fill: var(--ink-2); }
+.lf-lab { font-size: 12px; }
+/* Fixes 1: display shift of a charged fragment column, warnings and the spin table of the splitting view */
+.lf-shift { font-size: 11.5px; fill: var(--muted); font-style: italic; }
+.lf-warn { margin: 6px 0; }
+.lf-spin-table td, .lf-spin-table th { padding: 1px 8px 1px 0; text-align: left; font-weight: normal; }
+.lf-toggle.on { background: var(--accent-soft, #e3edf8); }
+.lf-svg.lf-narrow .lf-lab { font-size: 10.5px; }
+.lf-svg.lf-narrow .lf-col-title { font-size: 12px; }
+.lf-notes-box summary { cursor: pointer; }
+.lf-notes-box ul { margin: 4px 0 0 1.2em; padding: 0; }
+
+/* Fixes 2: inverted ligand field (partner row), count mismatch, button to ⑦ */
+.lf-table tr.lf-partner td { color: var(--muted, #666); font-style: italic; }
+.lf-bad { color: var(--danger, #b42318); }
+.lf-exc-row { margin-top: 4px; }
+.lf-exc { font-size: 12px; }
+.lf-ssvg .lf-partner-bar { stroke: var(--muted); stroke-dasharray: 4 3; }
+.lf-ssvg .lf-partner-lab { fill: var(--muted); font-style: italic; }

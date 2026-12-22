@@ -4,6 +4,7 @@ import { fmt, esc, labelSvg, labelHtml, HA_EV } from './format.js';
 import { niceTicks, safeRange } from './plot.js';
 
 const LABEL_GAP = 18; // min vertical distance between labels (px)
+const PICK_CROWD = 10; // pick mode: levels closer than this (px) are listed together (setPick onCrowd)
 
 /** Group orbitals into levels if the backend sent none (same label, |ΔE| < 2e-3 eV). */
 function levelsFromOrbitals(orbs) {
@@ -82,6 +83,7 @@ export class LevelDiagram {
     this.box.append(this.svg, this.tip);
     this.drag = null;
     this.hover = null;
+    this.pick = null; // multi-selection mode (setPick), off by default
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.render()) : null;
     if (ro) ro.observe(this.box);
     this.bindEvents();
@@ -105,6 +107,20 @@ export class LevelDiagram {
   setSelected(sel) {
     this.sel = sel;
     if (sel && this.scf) this.ensureVisible(sel);
+    this.render();
+  }
+
+  /**
+   * Opt-in multi-selection mode (CASSCF active space).  p = {selected: [MO index, …] of the
+   * restricted channel, onToggle(orbitals of the clicked level), onShow({channel, index})} or null.
+   * While it is on, a click on a level calls onToggle instead of onSelect, selected levels get a
+   * band and a check mark, and a small round button right of each level shows its orbital in 3D.
+   * With p = null the diagram behaves (and draws) exactly as without this mode.
+   */
+  setPick(p) {
+    this.pick = p ? {
+      selected: new Set(p.selected || []), onToggle: p.onToggle, onShow: p.onShow, onCrowd: p.onCrowd, showTitle: p.showTitle || '',
+    } : null;
     this.render();
   }
 
@@ -266,7 +282,7 @@ export class LevelDiagram {
     const tagX = x0;
     const barsX = x0 + tagW;
     const barsW = Math.min(g.nch > 1 ? 76 : 132, Math.max(50, g.colW * (g.nch > 1 ? 0.38 : 0.36)));
-    const labX = barsX + barsW + 10;
+    const labX = barsX + barsW + 10 + (this.pick ? 20 : 0); // pick mode: room for the 「形を見る」 button
     const labW = x0 + g.colW - labX - 4;
     return { x0, tagX, tagW, barsX, barsW, labX, labW };
   }
@@ -280,6 +296,25 @@ export class LevelDiagram {
     // spacing between neighbouring levels (for arrow size)
     const ys = vis.map((l) => this.y(l.energy_ev, g));
     const labelItems = [];
+    // pick mode: levels closer than PICK_CROWD px form a group (one band, one round button; a click
+    // on any of them asks onCrowd to list the group, so each level stays selectable)
+    const grpOf = new Map();
+    if (this.pick && restricted) {
+      this.pickGroups = [];
+      let cur = [0];
+      const flush = () => {
+        if (cur.length > 1) {
+          const gi = this.pickGroups.length;
+          this.pickGroups.push(cur.map((k) => vis[k].orbitals.slice()));
+          cur.forEach((k, j) => grpOf.set(k, { gi, first: j === 0, members: cur.slice() }));
+        }
+      };
+      for (let k = 1; k < vis.length; k++) {
+        if (Math.abs(ys[k] - ys[k - 1]) < PICK_CROWD) cur.push(k);
+        else { flush(); cur = [k]; }
+      }
+      if (vis.length) flush();
+    }
     vis.forEach((lv, k) => {
       const y = ys[k];
       const nb = Math.min(k > 0 ? Math.abs(ys[k - 1] - y) : 99, k < vis.length - 1 ? Math.abs(ys[k + 1] - y) : 99);
@@ -289,6 +324,26 @@ export class LevelDiagram {
       const totalW = deg * bw + (deg - 1) * gapX;
       const startX = L.barsX + (L.barsW - totalW) / 2;
       const ah = Math.max(0, Math.min(20, nb * 0.85 - 2));
+      const pickHere = this.pick && restricted;
+      const grp = pickHere ? grpOf.get(k) : null;
+      let picked = pickHere && lv.orbitals.every((i) => this.pick.selected.has(i));
+      let part = false;
+      let nbOut = nb;
+      if (grp) {
+        // the band of a crowded group: full when every level of it is chosen, dashed when only some are
+        const orbs = grp.members.flatMap((m) => vis[m].orbitals);
+        const nIn = orbs.filter((i) => this.pick.selected.has(i)).length;
+        picked = grp.first && nIn === orbs.length;
+        part = grp.first && nIn > 0 && nIn < orbs.length;
+        const k0 = grp.members[0];
+        const k1 = grp.members[grp.members.length - 1];
+        nbOut = Math.min(k0 > 0 ? Math.abs(ys[k0 - 1] - ys[k0]) : 99, k1 < vis.length - 1 ? Math.abs(ys[k1 + 1] - ys[k1]) : 99);
+      }
+      if (picked || part) {
+        const bh = Math.max(12, Math.min(24, nbOut - 2));
+        s += `<rect x="${L.barsX - 15}" y="${y - bh / 2}" width="${L.barsW + 19}" height="${bh}" rx="4" class="pick-band${part ? ' pick-band-part' : ''}"/>`;
+        if (picked) s += `<path d="M${L.barsX - 12},${y} l3,3.2 l5.5,-6.4" class="pick-check"/>`;
+      }
       lv.orbitals.forEach((idx, j) => {
         const o = col.byIndex.get(idx) || { occ: 0 };
         const x = startX + j * (bw + gapX);
@@ -312,14 +367,26 @@ export class LevelDiagram {
           }
         }
         // hit area
-        s += `<rect x="${x - 3}" y="${y - 9}" width="${bw + 6}" height="18" class="hit" data-ch="${col.ch}" data-idx="${idx}"/>`;
+        s += `<rect x="${x - 3}" y="${y - 9}" width="${bw + 6}" height="18" class="hit" data-ch="${col.ch}" data-idx="${idx}"${grp ? ` data-grp="${grp.gi}"` : ''}/>`;
       });
+      if (pickHere && (grp ? grp.first : nb >= 9)) {
+        // 「形を見る」: a small round button right of the level (shows its orbital in 3D); one for a
+        // crowded group, with the number of its levels, that lists them
+        const ex = L.barsX + L.barsW + 12;
+        const shown = this.sel && this.sel.channel === col.ch && lv.orbitals.indexOf(this.sel.index) >= 0;
+        if (grp) {
+          s += `<g class="pick-eye pick-eye-multi"><circle cx="${ex}" cy="${y}" r="7.5"/><text x="${ex}" y="${y + 3.6}" text-anchor="middle" class="pick-eye-n">${grp.members.length}</text></g>`;
+        } else {
+          s += `<g class="pick-eye${shown ? ' pick-eye-on' : ''}"><circle cx="${ex}" cy="${y}" r="6.5"/><circle cx="${ex}" cy="${y}" r="2.2" class="pick-eye-dot"/></g>`;
+        }
+        s += `<circle cx="${ex}" cy="${y}" r="${Math.max(7, Math.min(10, nbOut / 2))}" class="hit-eye" data-ch="${col.ch}" data-idx="${lv.orbitals[0]}"${grp ? ` data-grp="${grp.gi}"` : ''}><title>${esc(this.pick.showTitle || '')}</title></circle>`;
+      }
       // HOMO/LUMO tags
       const isHomo = homo && homo.channel === col.ch && lv.orbitals.indexOf(homo.index) >= 0;
       const isLumo = lumo && lumo.channel === col.ch && lv.orbitals.indexOf(lumo.index) >= 0;
       if (isHomo || isLumo) {
         const txt = isHomo ? S.homo : S.lumo;
-        s += `<text x="${L.barsX - 6}" y="${y + 4.5}" text-anchor="end" class="tag ${isHomo ? 'tag-homo' : 'tag-lumo'}">${txt}</text>`;
+        s += `<text x="${L.barsX - (pickHere ? 18 : 6)}" y="${y + 4.5}" text-anchor="end" class="tag ${isHomo ? 'tag-homo' : 'tag-lumo'}">${txt}</text>`;
       }
       const selHere = this.sel && this.sel.channel === col.ch && lv.orbitals.indexOf(this.sel.index) >= 0;
       labelItems.push({ y, lv, prio: (selHere ? 4 : 0) + (isHomo ? 3 : 0) + (isLumo ? 3 : 0), sel: selHere, x2: startX + totalW });
@@ -401,6 +468,10 @@ export class LevelDiagram {
       svg.classList.remove('dragging');
       if (!d.moved && e.type === 'pointerup') {
         const t = document.elementFromPoint(e.clientX, e.clientY);
+        if (this.pick && t && t.classList && (t.classList.contains('hit') || t.classList.contains('hit-eye'))) {
+          this.pickClick(t, e);
+          return;
+        }
         if (t && t.classList && t.classList.contains('hit') && this.cb.onSelect) {
           this.cb.onSelect({ channel: t.getAttribute('data-ch'), index: Number(t.getAttribute('data-idx')) });
         }
@@ -415,6 +486,29 @@ export class LevelDiagram {
         this.render();
       }
     });
+  }
+
+  /** Pick mode: a level bar toggles its level, the round button shows the orbital (cycling
+   * through the partners of a degenerate level on repeated clicks). */
+  pickClick(t, e) {
+    const ch = t.getAttribute('data-ch');
+    const gi = t.getAttribute('data-grp');
+    if (gi !== null && this.pick.onCrowd && this.pickGroups && this.pickGroups[Number(gi)]) {
+      // nearly coincident levels: let the caller list them (each one selectable / viewable)
+      this.pick.onCrowd({ levels: this.pickGroups[Number(gi)].map((o) => o.slice()), x: e ? e.clientX : 0, y: e ? e.clientY : 0 });
+      return;
+    }
+    const idx = Number(t.getAttribute('data-idx'));
+    const col = this.cols && this.cols.find((c) => c.ch === ch);
+    const lv = col && col.levels.find((l) => l.orbitals.indexOf(idx) >= 0);
+    if (!lv || ch !== 'restricted') return;
+    if (t.classList.contains('hit-eye')) {
+      if (!this.pick.onShow) return;
+      const k = this.sel && this.sel.channel === ch ? lv.orbitals.indexOf(this.sel.index) : -1;
+      this.pick.onShow({ channel: ch, index: lv.orbitals[(k + 1) % lv.orbitals.length] });
+    } else if (this.pick.onToggle) {
+      this.pick.onToggle(lv.orbitals.slice());
+    }
   }
 
   showTip(ch, idx, e) {

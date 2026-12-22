@@ -8,15 +8,10 @@ import { ctx, applyNewStructure, loadFile, loadExample, openWorkspace, resumeJob
 import { addLog, toast } from './ui.js';
 import { initLeft } from './panel-left.js';
 import { initViewerPanel } from './panel-viewer.js';
-import { initLevels } from './panel-levels.js';
-import { initVib } from './panel-vib.js';
-import { initStructure } from './panel-structure.js';
-import { initLog } from './panel-log.js';
-import { initDos } from './panel-dos.js';
-import { initScan } from './panel-scan.js';
 import { initSettings, openSettingsDialog, showWorkspace } from './settings-dialog.js';
 import { initSamplePicker, closeSamplePicker } from './sample-picker.js';
-import './modiagram.js';
+import { allTabs, tabVisible, freshResults, restoredResults, settingsFromResults } from './registry.js';
+import './features/index.js'; // registers the tabs, actions, job kinds, … of every feature
 
 // ---- self-test mode (?selftest=1): collect every error from the very start ----
 const SELFTEST = new URLSearchParams(location.search).get('selftest') === '1';
@@ -36,8 +31,6 @@ if (SELFTEST) {
     orig(...args);
   };
 }
-
-const TABS = [['levels', S.tabLevels], ['dos', S.tabDos], ['vib', S.tabVib], ['scan', S.tabScan], ['structure', S.tabStructure], ['log', S.tabLog]];
 
 function showConnOverlay(mode) {
   const ov = document.getElementById('conn-overlay');
@@ -92,6 +85,7 @@ function start(meta, st) {
   if (started) return;
   started = true;
   state.meta = meta;
+  state.results = freshResults();
   const d = meta.defaults || {};
   state.settings = Object.assign({ theory: 'hf', xc: 'b3lyp', basis: 'sto-3g', charge: 0, spin: 0, method: 'auto' }, d.settings || {});
   state.symmetrize = d.symmetrize !== undefined ? !!d.symmetrize : true;
@@ -104,12 +98,7 @@ function start(meta, st) {
   initTabs();
   initLeft();
   initViewerPanel();
-  initLevels();
-  initDos();
-  initVib();
-  initScan();
-  initStructure();
-  initLog();
+  initTabPages();
   initDrop();
   initKeys();
   netHooks.down = () => setConn('down');
@@ -126,13 +115,14 @@ function start(meta, st) {
   // restore
   if (st && st.structure) {
     const R = st.results || {};
-    const resSettings = (R.scf && R.scf.settings) || (R.vibration && R.vibration.settings) || null;
-    if (resSettings && Object.keys(resSettings).length) state.settings = Object.assign({}, state.settings, resSettings);
-    else state.settings.spin = st.structure.suggested_spin || 0;
+    const resSettings = settingsFromResults(R);
+    if (resSettings) state.settings = Object.assign({}, state.settings, resSettings);
+    else {
+      state.settings.spin = st.structure.suggested_spin || 0;
+      state.settings.charge = st.structure.suggested_charge || 0;
+    }
     applyNewStructure(st.structure, { keepResults: true });
-    state.results = { scf: R.scf || null, optimize: R.optimize || null, vibration: R.vibration || null, modiagram: R.modiagram || null,
-      scans: Array.isArray(R.scans) ? R.scans : [] };
-    if (state.results.vibration && !state.results.scf) state.results.scf = null;
+    state.results = restoredResults(R);
     touch('results', 'settings');
     scheduleEstimate();
     addLog('info', `状態を復元しました: ${st.structure.name}`);
@@ -191,6 +181,15 @@ function renderMolInfo(st) {
     box.innerHTML = `<span class="empty">${esc(S.noMolecule)}</span>`;
     return;
   }
+  if (s.kind === 'crystal') { // stage SF: space group and valence electrons of the primitive cell
+    box.innerHTML =
+      `<span class="formula">${safeHtml(s.formula_html || s.formula)}</span>` +
+      `<span class="chip">空間群 <b>${safeHtml((s.spacegroup && s.spacegroup.symbol_html) || '–')}</b></span>` +
+      `<span class="chip num">${esc(t('atomsCount', { n: s.natoms }))}</span>` +
+      `<span class="chip num">価電子 <b>${typeof s.n_electrons === 'number' ? s.n_electrons : '–'}</b> 個</span>` +
+      `<span class="molname" title="${esc(s.name)}">${esc(s.label ? s.label.replace(/\s*\([^()]*\)\s*$/, '') || s.label : s.name)}</span>`;
+    return;
+  }
   const pg = s.point_group || {};
   const nel = typeof s.n_electrons === 'number' ? s.n_electrons - (st.settings ? st.settings.charge | 0 : 0)
     : st.estimate && typeof st.estimate.n_electrons === 'number' ? st.estimate.n_electrons : '–';
@@ -212,23 +211,65 @@ function molName(s) {
   return s.name;
 }
 
+// Tabs come from the registry (registry.js registerTab): one button (data-tab) and one
+// div.tab-page#page-<id> each, sorted by order.  A tab whose visible(state) is false, or whose
+// structureKinds do not include the current structure, is hidden; if it was the current tab,
+// the first visible tab is selected.  Two rows: 'main' (tabs always present, filling the width,
+// as in 0.2.3) and 'extra' (result tabs with a visible() callback: natural width, left-aligned;
+// the row takes no space while none of its tabs is shown).  registerTab({row}) overrides.
+let tabBtns = {};
+let extraRow = null;
+function tabRow(tab) {
+  if (tab.row === 'main' || tab.row === 'extra') return tab.row;
+  return typeof tab.visible === 'function' ? 'extra' : 'main';
+}
+
 function initTabs() {
   const nav = document.getElementById('tabs');
-  const btns = {};
-  for (const [id, label] of TABS) {
-    const b = h('button', { type: 'button', role: 'tab', text: label });
-    b.addEventListener('click', () => set('tab', id));
-    btns[id] = b;
-    nav.append(b);
+  const pages = document.getElementById('tab-pages');
+  const mainRow = h('div', { class: 'tab-row tab-row-main' });
+  extraRow = h('div', { class: 'tab-row tab-row-extra', hidden: true });
+  nav.append(mainRow, extraRow);
+  tabBtns = {};
+  if (!allTabs().some((tab) => tab.id === state.tab) && allTabs().length) state.tab = allTabs()[0].id;
+  for (const tab of allTabs()) {
+    const b = h('button', { type: 'button', role: 'tab', text: tab.label, 'data-tab': tab.id });
+    b.addEventListener('click', () => set('tab', tab.id));
+    tabBtns[tab.id] = b;
+    (tabRow(tab) === 'extra' ? extraRow : mainRow).append(b);
+    pages.append(h('div', { class: 'tab-page', id: `page-${tab.id}`, role: 'tabpanel', hidden: tab.id !== state.tab }));
   }
-  const pages = { levels: 'page-levels', dos: 'page-dos', vib: 'page-vib', scan: 'page-scan', structure: 'page-structure', log: 'page-log' };
-  on(['tab'], (st) => {
-    for (const [id] of TABS) {
-      btns[id].classList.toggle('on', st.tab === id);
-      btns[id].setAttribute('aria-selected', st.tab === id ? 'true' : 'false');
-      document.getElementById(pages[id]).hidden = st.tab !== id;
+  on(['tab', 'structure', 'results', 'settings', 'meta', 'job'], renderTabs);
+}
+
+function renderTabs(st) {
+  const tabs = allTabs();
+  const shown = tabs.filter((tab) => tabVisible(tab, st));
+  if (shown.length && !shown.some((tab) => tab.id === st.tab)) {
+    set('tab', shown[0].id); // renderTabs runs again with the new tab
+    return;
+  }
+  for (const tab of tabs) {
+    const b = tabBtns[tab.id];
+    const on_ = st.tab === tab.id;
+    b.hidden = shown.indexOf(tab) < 0;
+    b.classList.toggle('on', on_);
+    b.setAttribute('aria-selected', on_ ? 'true' : 'false');
+    document.getElementById(`page-${tab.id}`).hidden = !on_;
+  }
+  extraRow.hidden = !shown.some((tab) => tabRow(tab) === 'extra');
+}
+
+/** Run each tab's init(pageEl) once, in tab order (after the pages exist). */
+function initTabPages() {
+  for (const tab of allTabs()) {
+    if (typeof tab.init !== 'function') continue;
+    try {
+      tab.init(document.getElementById(`page-${tab.id}`));
+    } catch (e) {
+      console.error(e);
     }
-  });
+  }
 }
 
 function initDrop() {
@@ -266,7 +307,8 @@ function initKeys() {
     if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'SELECT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable)) return;
     if (document.querySelector('.modal-back')) return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      if (!state.results.scf || (state.tab !== 'levels' && state.tab !== 'dos')) return;
+      const cur = allTabs().find((tab) => tab.id === state.tab);
+      if (!state.results.scf || !(cur && cur.orbitalKeys)) return;
       e.preventDefault();
       stepOrbital(e.key === 'ArrowUp' ? 1 : -1);
     } else if (e.key === 'Escape') {

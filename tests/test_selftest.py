@@ -129,3 +129,24 @@ def test_main_no_window_selftest_timeout(tmp_path, monkeypatch):
         assert json.load(f)["workspace"] == str(d / "workspace")
     assert os.environ["ORBITUS_SETTINGS"] == str(d / "settings.json")
     assert "ORBITUS_WORKSPACE" not in os.environ
+
+
+def test_selftest_steps_read_the_dom_through_the_harness():
+    """0.3.0: the steps live in features/*-selftest.js. Every DOM read goes through the harness's
+    $ / $$, which run the store's pending flush first (0.2.4: a hidden window delays it)."""
+    import glob
+    import re
+    js = os.path.join(os.path.dirname(srv.__file__), "web", "js")
+    files = sorted(glob.glob(os.path.join(js, "features", "*-selftest.js")) + glob.glob(os.path.join(js, "*-selftest.js")))
+    assert len(files) >= 8
+    raw = re.compile(r"\bquerySelector(All)?\s*\(|\bgetElement(s)?By\w+\s*\(")
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                if not line.lstrip().startswith(("//", "*", "/*")):
+                    assert not raw.search(line), f"{os.path.basename(path)}:{n}: use $ / $$ of the harness"
+    with open(os.path.join(js, "selftest.js"), encoding="utf-8") as f:
+        text = f.read()
+    for name in ("$", "$$"):
+        body = text.split(f"const {name} = (sel, root) => {{", 1)[1]
+        assert body.lstrip().startswith("flushNow();")

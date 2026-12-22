@@ -116,12 +116,14 @@ export function initViewerPanel() {
     exportFile({ what: 'orbital_cube', channel: state.orbital.channel, index: state.orbital.index, points: Math.max(80, orbView.points) });
   });
   const ocStale = h('div', { class: 'oc-stale' });
+  // grid points belong to the server's orbital cubes; a feature's own cube (showCustomCube) hides them
+  const ptsRow = [h('span', { text: S.gridPoints }), ptsSeg, h('span')];
   oc.append(
     h('div', { class: 'oc-head' }, ocTitle, ocTag, ocMeta),
     h('div', { class: 'oc-grid' },
       h('span', { text: S.isoValue }), iso.input, iso.val,
       h('span', { text: S.opacity }), op.input, op.val,
-      h('span', { text: S.gridPoints }), ptsSeg, h('span')),
+      ...ptsRow),
     ocStale,
     h('div', { class: 'oc-actions' }, legend, h('span', { style: 'flex:1' }), hideBtn, saveBtn));
 
@@ -157,11 +159,11 @@ export function initViewerPanel() {
       h('span', { style: 'flex:1' }), stopBtn, vxyz),
     vcStale);
 
-  el = { bar, hint, start, oc, ocTitle, ocTag, ocMeta, ocStale, vc, vcTitle, vcMeta, playBtn, vcStale, saveBtn };
+  el = { bar, hint, start, oc, ocTitle, ocTag, ocMeta, ocStale, vc, vcTitle, vcMeta, playBtn, vcStale, saveBtn, ptsRow };
   on(['structure'], renderStart);
   on(['orbital', 'results', 'settings', 'structure'], renderOrbital);
   on(['mode', 'results', 'structure'], renderVib);
-  on(['orbital', 'mode', 'structure'], renderHint);
+  on(['orbital', 'mode', 'structure', 'preview'], renderHint);
   renderStart(state);
   renderOrbital(state);
   renderVib(state);
@@ -175,11 +177,31 @@ function renderStart(st) {
 
 function renderHint(st) {
   el.hint.hidden = !st.structure || !!st.orbital || st.mode !== null;
+  // another geometry on screen (previewGeometry / playGeometries): its label replaces the hint
+  const label = st.preview && st.preview.label;
+  el.hint.textContent = label || S.measureHint;
+}
+
+function showCustom(custom) {
+  for (const x of el.ptsRow) x.hidden = custom;
+  el.saveBtn.hidden = custom;
 }
 
 function renderOrbital(st) {
   const sel = st.orbital;
   const scf = st.results.scf;
+  if (sel && sel.custom !== undefined) {
+    // a feature's own cube (showCustomCube): title and subtitle as given, same sliders and colours
+    el.oc.hidden = false;
+    showCustom(true);
+    el.ocTitle.textContent = sel.title || '';
+    el.ocTag.hidden = true;
+    el.ocTag.textContent = '';
+    el.ocMeta.textContent = sel.subtitle || '';
+    el.ocStale.textContent = '';
+    return;
+  }
+  showCustom(false);
   if (!sel || !scf) {
     el.oc.hidden = true;
     return;

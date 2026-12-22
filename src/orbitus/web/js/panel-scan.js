@@ -3,10 +3,13 @@ import { S, t } from './strings.js';
 import { h, esc, fmt, safeHtml } from './format.js';
 import { api } from './api.js';
 import { state, on, touch, jobRunning } from './store.js';
-import { runJob, bondLength, showBondLength, fmtDuration, exportFile, sanitizeSettings } from './actions.js';
+import { runJob, bondLength, showBondLength, fmtDuration, exportFile, sanitizeSettings, previewGeometry, isCorrelated } from './actions.js';
 import { modal, showError } from './ui.js';
 import { niceTicks, safeRange } from './plot.js';
 import { saveSvgFigure, composeFigure } from './figure.js';
+import { coordPicker, COORD_UNITS } from './coordpicker.js';
+import { useGeometry } from './reaction-api.js';
+import { settingSuffix } from './registry.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#1F6FD1', '#D1342F', '#1E9E4A', '#8A4FC7', '#B7791F', '#0F8B8D', '#C2185B', '#5D4037'];
@@ -40,10 +43,163 @@ function rememberRange(st, v) {
   } catch (e) { /* storage unavailable */ }
 }
 
+// ---- 0.3 (stage SC): scan of any internal coordinate of a polyatomic molecule ----
+
+/** Coordinate of the scan job being started (read by core.js onStart for the live curve). */
+export const scanStart = { coordinate: null };
+
+const round5 = (x) => Math.round(x / 5) * 5;
+
+/** Default range of a coordinate with current value q. */
+export function defaultScanRange(type, q) {
+  if (type === 'bond') return { a: Math.max(0.3, round05(0.8 * q)), b: Math.min(10, round05(2.0 * q)), n: 13 };
+  if (type === 'angle') return { a: Math.max(5, round5(q - 40)), b: Math.min(180, round5(q + 40)), n: 9 };
+  return { a: 0, b: 360, n: 13 };
+}
+
+/** The x value of a scan point: q (0.3) or r (0.2.3 results). */
+export function pointQ(p) {
+  return typeof p.q === 'number' ? p.q : p.r;
+}
+
+function scanType(sc) {
+  return sc && sc.coordinate ? sc.coordinate.type : 'bond';
+}
+
+function openGeneralScanDialog() {
+  const s = state.structure;
+  const corr = isCorrelated(state.settings.theory);
+  const box = h('div');
+  const rStart = h('input', { type: 'number', step: 'any' });
+  const rStop = h('input', { type: 'number', step: 'any' });
+  const nPts = h('input', { type: 'number', step: '1', min: '3', max: '101', value: '13' });
+  const lStart = h('span', { class: 'lbl' });
+  const lStop = h('span', { class: 'lbl' });
+  const mRigid = h('input', { type: 'radio', name: 'rx-mode', value: 'rigid', checked: true });
+  const mRelax = h('input', { type: 'radio', name: 'rx-mode', value: 'relaxed', disabled: corr });
+  const est = h('div', { class: 'estimate', text: S.estimating });
+  const err = h('div', { class: 'banner banner-bad', hidden: true });
+  const body = h('div', { class: 'scan-dialog' },
+    h('p', { class: 'sub', text: '選んだ座標（結合長・結合角・二面角）を等間隔に変えて，各点の全エネルギーを計算します．作業中の構造は変わりません．' }),
+    h('div', { class: 'rx-section', text: '走査する座標' }), box,
+    h('div', { class: 'rx-section', text: '範囲' }),
+    h('div', { class: 'scan-grid' },
+      h('label', null, lStart, rStart),
+      h('label', null, lStop, rStop),
+      h('label', null, h('span', { class: 'lbl', text: S.scanN }), nPts)),
+    h('div', { class: 'rx-section', text: '方法' }),
+    h('div', { class: 'rx-mode' },
+      h('label', null, mRigid, h('span', null, h('b', { text: '固定' }), h('span', { class: 'sub', text: 'ほかの結合長や角度はそのままで，選んだ座標だけを変えます（速い．山の高さは大きめに出ます）．' }))),
+      h('label', null, mRelax, h('span', null, h('b', { text: '緩和' }), h('span', { class: 'sub', text: corr
+        ? 'MP2 / CCSD では使えません（HF か DFT にしてください）．'
+        : '各点で選んだ座標だけを固定し，ほかの座標を構造緩和します（遅い．実際の反応の道すじに近い）．' })))),
+    err, est);
+  let cur = null;
+  let lastEst = null;
+  let ready = false;
+  const setRange = (def) => {
+    const u = COORD_UNITS[def.type];
+    lStart.textContent = `始め (${u})`;
+    lStop.textContent = `終わり (${u})`;
+    const r = defaultScanRange(def.type, def.value);
+    const d = def.type === 'bond' ? 2 : 0;
+    rStart.value = fmt(r.a, d);
+    rStop.value = fmt(r.b, d);
+    nPts.value = String(r.n);
+  };
+  const picker = coordPicker(box, {
+    rigid: true,
+    onChange: (def) => {
+      const changed = !cur || !def || cur.type !== def.type || cur.atoms.join() !== def.atoms.join();
+      cur = def;
+      if (def && changed) setRange(def);
+      if (ready) updateEst(); // the picker calls this once while it is being built
+    },
+  });
+  const mode = () => (mRelax.checked && !corr ? 'relaxed' : 'rigid');
+  const read = () => {
+    const a = parseFloat(String(rStart.value).replace('−', '-'));
+    const b = parseFloat(String(rStop.value).replace('−', '-'));
+    const n = parseInt(nPts.value, 10);
+    let msg = '';
+    if (!cur) msg = '走査する座標を選んでください．';
+    else if (cur.problem) msg = cur.problem;
+    else if (!isFinite(a) || !isFinite(b) || a === b) msg = '始めと終わりに別々の数値を入れてください．';
+    else if (!(n >= 3 && n <= 101)) msg = '点の数は 3 ～ 101 にしてください．';
+    else if (cur.type === 'bond' && !(a >= 0.3 && b >= 0.3 && a <= 10 && b <= 10)) msg = '結合長は 0.3 ～ 10 Å にしてください．';
+    else if (cur.type === 'angle' && !(a >= 1 && b >= 1 && a <= 180 && b <= 180)) msg = '結合角は 1 ～ 180° にしてください．';
+    else if (cur.type === 'dihedral' && !(Math.abs(a) <= 360 && Math.abs(b) <= 360 && Math.abs(b - a) <= 360)) msg = '二面角は −360 ～ 360° の間で，範囲は 360° 以内にしてください．';
+    return { a, b, n, ok: !msg, msg };
+  };
+  let estSeq = 0;
+  const updateEst = async () => {
+    const v = read();
+    const shownByPicker = !v.ok && cur && cur.problem && v.msg === cur.problem;
+    err.hidden = v.ok || shownByPicker;
+    err.textContent = v.msg;
+    if (!v.ok) {
+      ++estSeq;
+      est.className = 'estimate';
+      est.textContent = shownByPicker ? '' : est.textContent;
+      return;
+    }
+    const my = ++estSeq;
+    const md = mode();
+    try {
+      const e = await api.estimate(sanitizeSettings(Object.assign({}, state.settings)), { scan: { n_points: v.n, mode: md } });
+      if (my !== estSeq) return;
+      lastEst = e;
+      if (!e.ok) {
+        est.className = 'estimate bad';
+        est.textContent = e.message || S.unknownError;
+        return;
+      }
+      const key = md === 'relaxed' && e.seconds && typeof e.seconds.scan_relaxed === 'number' ? 'scan_relaxed' : 'scan';
+      const sec = e.seconds && typeof e.seconds[key] === 'number' ? fmtDuration(e.seconds[key]) : '–';
+      est.className = e.cost && e.cost[key] === 'heavy' ? 'estimate heavy' : 'estimate';
+      est.innerHTML = `${e.hint ? `${esc(e.hint)}<br>` : ''}<b>${esc(t('scanEstimate', { n: v.n, time: sec }))}</b>${md === 'relaxed' ? '（緩和: 1 点あたり構造緩和を 1 回）' : ''}`;
+    } catch (ex) {
+      if (my !== estSeq) return;
+      est.className = 'estimate bad';
+      est.textContent = ex.message;
+    }
+  };
+  for (const inp of [rStart, rStop, nPts, mRigid, mRelax]) inp.addEventListener('input', updateEst);
+  for (const inp of [mRigid, mRelax]) inp.addEventListener('change', updateEst);
+  ready = true;
+  updateEst();
+  const m = modal({
+    title: '座標の走査',
+    body,
+    size: 'medium',
+    onClose: () => picker.destroy(),
+    buttons: [
+      { label: S.cancel, value: null },
+      {
+        label: S.scanRun,
+        kind: 'primary',
+        onClick: (close) => {
+          const v = read();
+          if (!v.ok) { err.hidden = !!(cur && cur.problem && v.msg === cur.problem); err.textContent = v.msg; return; }
+          if (lastEst && lastEst.ok === false) return;
+          const c = picker.get();
+          close(true);
+          scanStart.coordinate = { type: c.type, atoms: c.atoms, label: c.label };
+          runJob('scan', { coordinate: { type: c.type, atoms: c.atoms }, start: v.a, stop: v.b, n_points: v.n, mode: mode() }, { confirmed: true });
+        },
+      },
+    ],
+  });
+  return m;
+}
+
 export function openScanDialog() {
   const s = state.structure;
+  if (!s || jobRunning()) return;
+  if (s.atoms.length >= 3) return openGeneralScanDialog();
   const r0 = bondLength(s);
-  if (r0 === null || jobRunning()) return;
+  if (r0 === null) return;
+  scanStart.coordinate = { type: 'bond', atoms: [0, 1] };
   const last = rememberedRange(s);
   const rMin = h('input', { type: 'number', step: '0.05', min: '0.2', max: '10', value: last ? String(last.a) : fmt(Math.max(0.2, round05(0.6 * r0)), 2) });
   const rMax = h('input', { type: 'number', step: '0.05', min: '0.2', max: '10', value: last ? String(last.b) : fmt(Math.min(10, round05(2.5 * r0)), 2) });
@@ -117,13 +273,25 @@ export function openScanDialog() {
 
 // ---------------- tab ----------------
 
-const view = { axis: 'abs', active: null };
+// active: id of the scan whose numbers are shown (also decides which kind of coordinate is drawn);
+// picked: {id, index} of the point shown in the viewer (0.3, previewGeometry)
+const view = { axis: 'abs', active: null, picked: null };
 let el = {};
 let chart = null;
 
+const AXIS = {
+  bond: { name: '結合長', sym: 'R', unit: 'Å', d: 3 },
+  angle: { name: '結合角', sym: 'θ', unit: '°', d: 1 },
+  dihedral: { name: '二面角', sym: 'φ', unit: '°', d: 1 },
+};
+
+function isDiatomic(st) {
+  return !!(st.structure && st.structure.atoms && st.structure.atoms.length === 2);
+}
+
 export function initScan() {
   const page = document.getElementById('page-scan');
-  const empty = h('div', { class: 'empty-state', text: S.scanEmpty });
+  const empty = h('div', { class: 'empty-state', text: '「⑤ 走査」を実行すると，ここに結合長・結合角・二面角と全エネルギーの曲線が表示されます．' });
   const axisSeg = h('div', { class: 'seg seg-small' });
   const axBtns = [['abs', S.scanAxisAbs], ['min0', S.scanAxisMin0]].map(([v, l]) => {
     const b = h('button', { type: 'button', text: l });
@@ -145,10 +313,10 @@ export function initScan() {
   const fit = h('div', { class: 'card scan-fit', hidden: true });
   const content = h('div', { class: 'dos-content' }, tools, legend, box, showing, hint, fit);
   page.append(empty, content);
-  el = { empty, content, axBtns, legend, box, showing, fit, bClr, bCsv, bFig };
-  chart = new ScanChart(box, (r) => showBondLength(r));
+  el = { empty, content, axBtns, legend, box, showing, fit, bClr, bCsv, bFig, hint };
+  chart = new ScanChart(box, (id, i) => pickPoint(id, i));
   on(['results', 'structure', 'job', 'scanLive', 'tab'], render);
-  on(['scanView'], renderShowing);
+  on(['scanView', 'preview'], renderShowing);
   render(state);
 }
 
@@ -163,13 +331,48 @@ async function clearScans(id) {
   }
 }
 
+function findPoint(id, i) {
+  const sc = (state.results.scans || []).find((x) => x.id === id);
+  return sc && sc.points[i] ? { sc, p: sc.points[i] } : null;
+}
+
+function pointText(sc, p) {
+  const a = AXIS[scanType(sc)];
+  return `${a.sym} = ${fmt(pointQ(p), a.d)} ${a.unit}`;
+}
+
+/** Click on a point: show that geometry (diatomic: the 0.2.3 bond-length view). */
+function pickPoint(id, i) {
+  const f = findPoint(id, i);
+  if (!f || jobRunning()) return;
+  view.picked = { id, index: i };
+  if (isDiatomic(state) && scanType(f.sc) === 'bond') {
+    showBondLength(pointQ(f.p));
+  } else if (f.p.coords) {
+    previewGeometry(f.p.coords, { label: `走査の点 ${i + 1}: ${pointText(f.sc, f.p)}` });
+  }
+  renderShowing(state);
+}
+
+/** The engine's label 'B3LYP / def2-SVP，結合長 …' with the setting summaries after the basis
+ *  (' / 水中 / D3(BJ)'), as the level-diagram method line writes them. */
+function scanLabel(sc) {
+  const lab = sc.label || sc.id;
+  const extra = settingSuffix(sc.settings);
+  if (!extra) return lab;
+  const k = lab.indexOf('，');
+  return k < 0 ? lab + extra : lab.slice(0, k) + extra + lab.slice(k);
+}
+
 function series(st) {
   const out = (st.results.scans || []).map((sc, k) => ({
-    id: sc.id, label: sc.label || sc.id, points: sc.points || [], minimum: sc.minimum, fit: sc.fit, scan: sc, color: COLORS[k % COLORS.length],
+    id: sc.id, label: scanLabel(sc), points: sc.points || [], minimum: sc.minimum, fit: sc.fit, scan: sc,
+    type: scanType(sc), color: COLORS[k % COLORS.length],
   }));
   const j = st.job;
   if (j && j.kind === 'scan' && j.status === 'running') {
-    out.push({ id: LIVE, label: S.scanRunning, points: j.scanPoints.slice(), live: true, color: COLORS[out.length % COLORS.length] });
+    const c = scanStart.coordinate || { type: 'bond' };
+    out.push({ id: LIVE, label: S.scanRunning, points: j.scanPoints.slice(), live: true, type: c.type, coordLabel: c.label, color: COLORS[out.length % COLORS.length] });
   }
   return out;
 }
@@ -186,11 +389,17 @@ function render(st) {
   el.bCsv.disabled = !(st.results.scans || []).length;
   // active series for the numbers: chosen one, else the newest finished
   const done = ser.filter((x) => !x.live);
-  let act = done.find((x) => x.id === view.active) || done[done.length - 1] || null;
+  const act = done.find((x) => x.id === view.active) || done[done.length - 1] || null;
+  const live = ser.find((x) => x.live);
+  // curves of one kind of coordinate are overlaid; the others wait in the legend (greyed)
+  const type = live ? live.type : (act ? act.type : 'bond');
+  const shown = ser.filter((x) => x.type === type);
   // legend
   el.legend.innerHTML = '';
   for (const x of ser) {
-    const name = h('button', { type: 'button', class: `leg${act && act.id === x.id ? ' active' : ''}`, html: `<i style="background:${x.color}"></i><span>${esc(x.label)}</span>` });
+    const off = x.type !== type;
+    const name = h('button', { type: 'button', class: `leg${act && act.id === x.id ? ' active' : ''}`, title: off ? '別の種類の座標の曲線です．クリックするとこちらを表示します．' : '',
+      html: `<i style="background:${off ? '#C5CCD3' : x.color}"></i><span${off ? ' style="color:#9AA5B1"' : ''}>${esc(x.label)}</span>` });
     name.addEventListener('click', () => { if (!x.live) { view.active = x.id; render(state); } });
     const item = h('span', { class: 'leg-item' }, name);
     if (!x.live) {
@@ -202,9 +411,37 @@ function render(st) {
     el.legend.append(item);
   }
   el.legend.append(el.bClr);
-  chart.setData(ser, { axis: view.axis, active: act ? act.id : null, rCurrent: bondLength(st.structure), shown: st.scanView });
-  renderFit(act);
+  // axis label: the coordinate (and its atoms when all shown curves share them)
+  const a = AXIS[type];
+  const labels = new Set(shown.map((x) => (x.scan && x.scan.coordinate ? x.scan.coordinate.label : x.coordLabel)).filter(Boolean));
+  const xLabel = isDiatomic(st) && type === 'bond' ? S.scanAxisX
+    : `${a.name}${labels.size === 1 ? ` ${[...labels][0]}` : ''} ${a.sym} (${a.unit})`;
+  let cur = null;
+  if (isDiatomic(st)) cur = bondLength(st.structure);
+  else if (act && act.type === type && act.scan.coordinate && act.scan.q_current !== undefined && labels.size === 1) cur = act.scan.q_current;
+  el.hint.textContent = isDiatomic(st) ? S.scanHint
+    : '点をクリックすると，その点の構造を 3D で表示します（「この構造を使う」で作業構造にできます）．凡例の名前をクリックすると，その曲線の結果を表示します．';
+  chart.setData(shown, { axis: view.axis, active: act ? act.id : null, rCurrent: cur, shown: shownQ(st), xLabel, currentLabel: isDiatomic(st) ? S.scanCurrentMarker : '現在の値' });
+  renderFit(act && act.type === type ? act : null);
   renderShowing(st);
+}
+
+/** x of the point shown in the viewer, or null. */
+function shownQ(st) {
+  if (typeof st.scanView === 'number') return st.scanView;
+  if (view.picked && st.preview) {
+    const f = findPoint(view.picked.id, view.picked.index);
+    if (f) return pointQ(f.p);
+  }
+  return null;
+}
+
+function useButton(f, label) {
+  const b = h('button', { class: 'btn btn-small btn-primary', type: 'button', text: label || 'この構造を使う',
+    title: 'この点の構造を作業構造にします（原子は対称化しません）．エネルギー準位や振動の結果は消えます．走査の結果は残ります．' });
+  b.disabled = jobRunning() || !f.p.coords;
+  b.addEventListener('click', () => useGeometry(f.p.coords, { label: `走査 ${f.sc.id} の点 ${f.sc.points.indexOf(f.p) + 1}（${pointText(f.sc, f.p)}）` }));
+  return b;
 }
 
 function renderFit(act) {
@@ -213,7 +450,9 @@ function renderFit(act) {
     return;
   }
   const f = act.fit || {};
-  let html = `<h3><span><i class="sw" style="background:${act.color}"></i>${esc(S.scanFitTitle)}: ${esc(act.label)}</span></h3>`;
+  const sc = act.scan;
+  const a = AXIS[act.type];
+  let html = `<h3><span><i class="sw" style="background:${act.color}"></i>${esc(act.fit ? S.scanFitTitle : '走査の結果')}: ${esc(act.label)}</span></h3>`;
   if (f.ok) {
     const kv = [
       [S.scanRe, `<b class="num">${esc(fmt(f.r_e, 4))} Å</b>`],
@@ -223,28 +462,55 @@ function renderFit(act) {
     ];
     html += `<div class="kv">${kv.map(([k, v]) => `<div class="k">${safeHtml(k)}</div><div class="v">${v}</div>`).join('')}</div>`;
   }
-  if (act.minimum) {
+  if (act.minimum && act.fit) {
     html += `<div class="sub" style="margin-top:4px">${esc(S.scanLowest)}: R = <span class="num">${esc(fmt(act.minimum.r, 3))} Å</span>，E = <span class="num">${esc(fmt(act.minimum.e_tot_ev, 6))} eV</span></div>`;
   }
+  if (!act.fit && sc) {
+    const kv = [];
+    if (sc.minimum) kv.push(['最低点', `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.minimum.q, a.d))} ${esc(a.unit)}，E = ${esc(fmt(sc.minimum.e_tot_ev, 6))} eV</span>`]);
+    if (sc.maximum) kv.push(['最高点', `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.maximum.q, a.d))} ${esc(a.unit)}，E = ${esc(fmt(sc.maximum.e_tot_ev, 6))} eV</span>`]);
+    if (sc.barrier) kv.push(['最高点 − 最低点', `<b class="num">${esc(fmt(sc.barrier.kjmol, 2))} kJ/mol</b> <span class="sub num">${esc(fmt(sc.barrier.ev, 4))} eV</span>`]);
+    kv.push(['方法', sc.mode === 'relaxed' ? '緩和（ほかの座標は各点で構造緩和）' : '固定（ほかの座標はそのまま）']);
+    html += `<div class="kv">${kv.map(([k, v]) => `<div class="k">${safeHtml(k)}</div><div class="v">${v}</div>`).join('')}</div>`;
+    if (sc.barrier && !sc.barrier.max_inside) html += '<div class="banner banner-info" style="margin-top:6px">最高点が走査範囲の端にあります．山の頂上は範囲の外にあるかもしれません．</div>';
+    if (sc.mode === 'rigid' && sc.barrier) html += '<div class="sub" style="margin-top:4px">固定の走査ではほかの座標がゆるまないので，山は実際より高めに出ます．</div>';
+  }
   if (f.note) html += `<div class="banner ${f.ok ? 'banner-info' : 'banner-warn'}" style="margin-top:6px">${esc(f.note)}</div>`;
-  if (act.points.some((p) => p.converged === false)) html += `<div class="sub" style="margin-top:4px">${esc(S.scanNotConverged)}</div>`;
+  if (act.points.some((p) => p.converged === false)) html += `<div class="sub" style="margin-top:4px">${esc(act.fit ? S.scanNotConverged : '白抜きの点は SCF または構造緩和が収束していません（最低点・最高点には使いません）．')}</div>`;
   el.fit.innerHTML = html;
+  if (!act.fit && sc && sc.maximum && sc.points[sc.maximum.index] && sc.points[sc.maximum.index].coords) {
+    const row = h('div', { class: 'rx-buttons' },
+      useButton({ sc, p: sc.points[sc.maximum.index] }, '最高点の構造を使う'),
+      h('span', { class: 'sub', text: sc.mode === 'relaxed' ? '緩和走査の最高点は，遷移状態の探索のよい出発点です．' : '' }));
+    el.fit.append(row);
+  }
   el.fit.hidden = false;
 }
 
 function renderShowing(st) {
   if (!el.showing) return;
+  el.showing.innerHTML = '';
+  let f = view.picked ? findPoint(view.picked.id, view.picked.index) : null;
   const r = st.scanView;
-  if (r === null || r === undefined || jobRunning()) {
+  if (jobRunning()) {
     el.showing.hidden = true;
-  } else {
+  } else if (r !== null && r !== undefined) {
+    // 0.2.3 bond-length view (diatomic)
     el.showing.hidden = false;
-    el.showing.innerHTML = '';
     const back = h('button', { class: 'btn btn-small', type: 'button', text: S.scanBackToStructure });
     back.addEventListener('click', () => showBondLength(null));
     el.showing.append(h('span', { text: t('scanShowing', { r: fmt(r, 3) }) }), back);
+    if (f && Math.abs(pointQ(f.p) - r) < 1e-9) el.showing.append(useButton(f));
+  } else if (f && st.preview) {
+    el.showing.hidden = false;
+    const back = h('button', { class: 'btn btn-small', type: 'button', text: S.scanBackToStructure });
+    back.addEventListener('click', () => { previewGeometry(null); view.picked = null; renderShowing(state); });
+    el.showing.append(h('span', { text: `表示中: ${pointText(f.sc, f.p)}，E = ${fmt(f.p.e_tot_ev, 6)} eV` }), back, useButton(f));
+  } else {
+    el.showing.hidden = true;
+    f = null;
   }
-  if (chart) chart.setShown(r);
+  if (chart) chart.setShown(shownQ(st));
 }
 
 // ---------------- chart ----------------
@@ -262,7 +528,7 @@ class ScanChart {
     else window.addEventListener('resize', () => this.render());
     this.svg.addEventListener('click', (e) => {
       const tg = e.target;
-      if (tg && tg.classList && tg.classList.contains('hit') && this.onPick) this.onPick(Number(tg.getAttribute('data-r')));
+      if (tg && tg.classList && tg.classList.contains('hit') && this.onPick) this.onPick(tg.getAttribute('data-id'), Number(tg.getAttribute('data-i')));
     });
   }
 
@@ -288,7 +554,7 @@ class ScanChart {
     const ys = (x) => {
       const good = x.points.filter((p) => p.converged !== false);
       const base = rel ? (good.length ? Math.min(...good.map((p) => p.e_tot_ev)) : 0) : 0;
-      return x.points.map((p) => ({ r: p.r, e: p.e_tot_ev - base, conv: p.converged !== false, p }));
+      return x.points.map((p, i) => ({ r: pointQ(p), e: p.e_tot_ev - base, conv: p.converged !== false, p, i }));
     };
     const data = this.ser.map((x) => ({ x, pts: ys(x) }));
     let r0 = Infinity;
@@ -307,7 +573,8 @@ class ScanChart {
     const rc = this.o.rCurrent;
     if (typeof rc === 'number') { r0 = Math.min(r0, rc); r1 = Math.max(r1, rc); }
     // no point yet / one point / all equal (e.g. 「各曲線の最小を 0」 with one point): finite window
-    [r0, r1] = safeRange(r0, r1, 0.1, [0.5, 2.5]);
+    const ty = this.ser.length ? this.ser[0].type : 'bond';
+    [r0, r1] = safeRange(r0, r1, ty === 'bond' ? 0.1 : 5, ty === 'bond' ? [0.5, 2.5] : (ty === 'angle' ? [90, 180] : [0, 360]));
     [e0, e1] = safeRange(e0, e1, 1, [0, 1]);
     const rp = (r1 - r0) * 0.04;
     const ep = (e1 - e0) * 0.08;
@@ -333,13 +600,13 @@ class ScanChart {
     }
     s += `<line x1="${g.l}" x2="${g.l}" y1="${g.t}" y2="${g.t + ph}" stroke="#7E8A95"/>`;
     s += `<line x1="${g.l}" x2="${g.l + pw}" y1="${g.t + ph}" y2="${g.t + ph}" stroke="#7E8A95"/>`;
-    s += `<text x="${g.l + pw / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" fill="#66737F">${esc(S.scanAxisX)}</text>`;
+    s += `<text x="${g.l + pw / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" fill="#66737F">${esc(this.o.xLabel || S.scanAxisX)}</text>`;
     s += `<text transform="translate(14 ${g.t + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12.5" fill="#66737F">${esc(rel ? S.scanAxisYRel : S.scanAxisYAbs)}</text>`;
     s += `<g clip-path="url(#scan-clip)">`;
     if (typeof rc === 'number') {
       const x = X(rc);
       s += `<line x1="${x}" x2="${x}" y1="${g.t}" y2="${g.t + ph}" stroke="#04813F" stroke-width="1.3" stroke-dasharray="5 4"/>`;
-      s += `<text x="${x + 4}" y="${g.t + 12}" font-size="11.5" font-weight="700" fill="#04813F">${esc(S.scanCurrentMarker)}</text>`;
+      s += `<text x="${x + 4}" y="${g.t + 12}" font-size="11.5" font-weight="700" fill="#04813F">${esc(this.o.currentLabel || S.scanCurrentMarker)}</text>`;
     }
     const shown = this.o.shown;
     if (typeof shown === 'number') {
@@ -358,14 +625,18 @@ class ScanChart {
         s += p.conv
           ? `<circle cx="${cx}" cy="${cy}" r="${act ? 4 : 3.2}" fill="${x.color}"/>`
           : `<circle cx="${cx}" cy="${cy}" r="${act ? 4 : 3.4}" fill="#ffffff" stroke="${x.color}" stroke-width="1.6"/>`;
-        s += `<circle class="hit" cx="${cx}" cy="${cy}" r="8" fill="transparent" data-r="${p.r}" style="cursor:pointer"><title>R = ${esc(fmt(p.r, 3))} Å，E = ${esc(fmt(p.p.e_tot_ev, 6))} eV</title></circle>`;
+        const a = AXIS[x.type || 'bond'];
+        s += `<circle class="hit" cx="${cx}" cy="${cy}" r="8" fill="transparent" data-r="${p.r}" data-id="${esc(x.id)}" data-i="${p.i}" style="cursor:pointer"><title>${esc(a.sym)} = ${esc(fmt(p.r, a.d))} ${esc(a.unit)}，E = ${esc(fmt(p.p.e_tot_ev, 6))} eV</title></circle>`;
       }
-      if (x.minimum && !x.live) {
-        const mp = pts.find((p) => Math.abs(p.r - x.minimum.r) < 1e-9);
-        if (mp) {
-          s += `<circle cx="${X(mp.r).toFixed(1)}" cy="${Y(mp.e).toFixed(1)}" r="8" fill="none" stroke="${x.color}" stroke-width="2"/>`;
-          if (act) s += `<text x="${X(mp.r).toFixed(1)}" y="${(Y(mp.e) + 22).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">${esc(S.scanLowest)}</text>`;
-        }
+      const mins = x.minimum && !x.live ? pts.find((p) => Math.abs(p.r - pointQ(x.minimum)) < 1e-9 && p.conv) : null;
+      if (mins) {
+        s += `<circle cx="${X(mins.r).toFixed(1)}" cy="${Y(mins.e).toFixed(1)}" r="8" fill="none" stroke="${x.color}" stroke-width="2"/>`;
+        if (act) s += `<text x="${X(mins.r).toFixed(1)}" y="${(Y(mins.e) + 22).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">${esc(S.scanLowest)}</text>`;
+      }
+      const mx = x.scan && x.scan.maximum && !x.live && !x.fit ? pts.find((p) => p.i === x.scan.maximum.index) : null;
+      if (mx && act) {
+        s += `<rect x="${(X(mx.r) - 7).toFixed(1)}" y="${(Y(mx.e) - 7).toFixed(1)}" width="14" height="14" fill="none" stroke="${x.color}" stroke-width="2"/>`;
+        s += `<text x="${X(mx.r).toFixed(1)}" y="${(Y(mx.e) - 12).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">最高点</text>`;
       }
       if (act && x.fit && x.fit.ok && typeof x.fit.r_e === 'number') {
         const base = rel ? (good.length ? Math.min(...x.points.filter((p) => p.converged !== false).map((p) => p.e_tot_ev)) : 0) : 0;
@@ -390,5 +661,5 @@ export function scanFigure() {
 }
 
 export function scanDebug() {
-  return { get chart() { return chart; }, view };
+  return { get chart() { return chart; }, view, pickPoint };
 }

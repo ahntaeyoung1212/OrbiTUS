@@ -47,8 +47,8 @@ def main(argv=None):
                    help="settings file (default: the per-user settings.json of OrbiTUS)")
     p.add_argument("--self-test", default=None, metavar="DIR",
                    help="run the page's self-test scenario, write DIR/report.json and exit (0 ok, 1 failed, 2 timeout)")
-    p.add_argument("--self-test-timeout", type=float, default=240.0, metavar="S",
-                   help="seconds to wait for the self-test report (default 240)")
+    p.add_argument("--self-test-timeout", type=float, default=480.0, metavar="S",
+                   help="seconds to wait for the self-test report (default 480)")
     args = p.parse_args(argv)
 
     selftest = None

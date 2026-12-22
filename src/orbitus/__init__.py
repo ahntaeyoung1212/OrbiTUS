@@ -3,7 +3,7 @@
 import os as _os
 import sys as _sys
 
-__version__ = "0.2.4"
+__version__ = "0.3.0"
 
 # ---------------------------------------------------------- thread defaults
 # Default thread counts of the BLAS / OpenMP runtimes, applied before numpy / scipy /

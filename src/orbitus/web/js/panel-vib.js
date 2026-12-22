@@ -1,14 +1,39 @@
 // Tab 「振動準位」: summary, level diagram, harmonic potential, table of modes.
 import { S, t } from './strings.js';
-import { h, esc, fmt, labelHtml, safeHtml } from './format.js';
+import { h, esc, fmt, labelHtml, safeHtml, sumHtml } from './format.js';
 import { state, on, staleReason } from './store.js';
 import { selectMode } from './actions.js';
 import { VibDiagram, harmonicSvg } from './vibdiagram.js';
 import { saveSvgFigure } from './figure.js';
+import { methodLine } from './registry.js';
 
 let el = {};
 let diagram = null;
 let tableFor = null;
+
+// Views of the tab besides 「準位」 (IR, Raman, thermochemistry: features/vibspec.js).
+// spec: {id, label, order, init(box), onShow?()}; registered before the tab is built.
+const extraViews = [];
+let viewSel = 'levels';
+let viewBtns = [];
+let viewBoxes = {};
+export function registerVibView(spec) {
+  if (extraViews.some((v) => v.id === spec.id)) {
+    console.error(`vib view "${spec.id}" registered twice`);
+    return;
+  }
+  extraViews.push(spec);
+}
+/** Show one view of the tab: 'levels' or a registered id. */
+export function showVibView(id) {
+  if (id !== 'levels' && !extraViews.some((v) => v.id === id)) return;
+  viewSel = id;
+  for (const b of viewBtns) b.classList.toggle('on', b.getAttribute('data-view') === id);
+  for (const [k, box] of Object.entries(viewBoxes)) box.hidden = k !== id;
+  const v = extraViews.find((x) => x.id === id);
+  if (v && v.onShow) v.onShow();
+}
+export function currentVibView() { return viewSel; }
 
 function mark(v) {
   if (v === null || v === undefined) return '<span class="mark-off">–</span>';
@@ -22,10 +47,11 @@ export function initVib() {
   const summary = h('div', { class: 'summary' });
   const banner = h('div', { class: 'banner banner-warn', hidden: true });
   const imagBanner = h('div', { class: 'banner banner-bad', hidden: true });
+  const lowBanner = h('div', { class: 'banner banner-warn vib-low-note', hidden: true });   // DFT, modes < 100 cm⁻¹
   const bFig = h('button', { class: 'btn btn-small btn-fig', type: 'button', text: S.saveFigure });
   bFig.addEventListener('click', () => saveSvgFigure(diagram.svg, 'vib_levels', { drop: '.hit' }));
   const hint = h('div', { class: 'diag-tools' }, h('span', { class: 'hint', style: 'margin-left:0', text: S.vibHint }), bFig);
-  const box = h('div', { class: 'diagram-box', style: 'min-height:220px' });
+  const box = h('div', { class: 'diagram-box' });
   const harm = h('div', { class: 'harm-box', hidden: true });
   const tbody = h('tbody');
   const table = h('table', { class: 'data' },
@@ -37,10 +63,30 @@ export function initVib() {
   });
   const det = h('details', { class: 'tbl' }, h('summary', { text: S.vibTable }), h('div', { class: 'tbl-scroll' }, table));
   const content = h('div', { style: 'display:flex;flex-direction:column;flex:1 1 auto;min-height:0' },
-    summary, banner, imagBanner, hint, box, harm, det);
-  page.append(empty, content);
+    summary, banner, imagBanner, lowBanner, hint, box, harm, det);
+  if (extraViews.length) {
+    // switch 準位 | IR | ラマン | 熱化学 at the top; 「準位」 is today's view, unchanged
+    const views = [{ id: 'levels', label: S.vibViewLevels || '準位' }].concat(extraViews.slice().sort((a, b) => a.order - b.order));
+    const seg = h('div', { class: 'seg seg-small vib-views' });
+    viewBtns = views.map((v) => {
+      const b = h('button', { type: 'button', text: v.label, 'data-view': v.id });
+      b.addEventListener('click', () => showVibView(v.id));
+      seg.append(b);
+      return b;
+    });
+    const levelsBox = h('div', { class: 'vib-view', 'data-view': 'levels', style: 'display:flex;flex-direction:column;flex:1 1 auto;min-height:0' }, empty, content);
+    viewBoxes = { levels: levelsBox };
+    page.append(seg, levelsBox);
+    for (const v of views.slice(1)) {
+      const vb = h('div', { class: 'vib-view vib-view-scroll', 'data-view': v.id, hidden: true });
+      viewBoxes[v.id] = vb;
+      page.append(vb);
+      v.init(vb);
+    }
+    showVibView(viewSel);
+  } else page.append(empty, content);
   diagram = new VibDiagram(box, { onSelect: (m) => selectMode(m) });
-  el = { empty, content, summary, banner, imagBanner, harm, tbody, det };
+  el = { empty, content, summary, banner, imagBanner, lowBanner, harm, tbody, det };
   on(['results', 'settings', 'structure'], render);
   on(['mode'], renderSel);
   render(state);
@@ -60,15 +106,17 @@ function render(st) {
   el.banner.textContent = stale === 'structure' ? S.staleStructure : S.staleSettings;
   el.imagBanner.hidden = !vib.has_imaginary;
   el.imagBanner.textContent = vib.note || S.imaginary;
+  el.lowBanner.hidden = !vib.low_freq_note;
+  el.lowBanner.textContent = vib.low_freq_note || '';
   const n = st.structure ? st.structure.natoms : null;
   const formula = vib.linear ? '3N − 5' : '3N − 6';
   const rows = [];
   rows.push([S.nModes, `<span class="num"><b>${vib.n_modes}</b></span> <span class="sub">(${formula}${n ? ` = ${3 * n} − ${vib.linear ? 5 : 6}` : ''})</span>`]);
   if (vib.gamma_vib_html || vib.gamma_vib) {
-    rows.push([null, `<span class="num">${vib.gamma_vib_html ? safeHtml(vib.gamma_vib_html) : esc(vib.gamma_vib)}</span>`, S.gammaVib]);
+    rows.push([null, sumHtml(vib.gamma_vib_html ? safeHtml(vib.gamma_vib_html) : esc(vib.gamma_vib)), S.gammaVib]);
   }
   rows.push([S.zpe, `<span class="num"><b>${esc(fmt(vib.zpe_ev, 4))} eV</b></span> <span class="sub num">(${esc(fmt(vib.zpe_kjmol, 1))} kJ/mol)</span>`]);
-  rows.push([S.method, `<span class="badge-method">${esc(vib.method_label || '')}</span>`]);
+  rows.push([S.method, `<span class="badge-method">${esc(methodLine(vib))}</span>`]);
   el.summary.innerHTML = rows.map(([k, v, kh]) => `<div class="k">${kh || esc(k)}</div><div class="v">${v}</div>`).join('');
   diagram.setData(vib, !!stale);
   diagram.setSelected(st.mode);

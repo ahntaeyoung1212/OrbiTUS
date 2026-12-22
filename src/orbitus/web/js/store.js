@@ -10,10 +10,11 @@ export const state = {
   tolerance: 0.1,
   estimate: null, // answer of /api/estimate, or null
   estimatePending: false,
-  results: { scf: null, optimize: null, vibration: null, modiagram: null, scans: [] },
+  results: {}, // one entry per registerResult(key, initial) (registry.js)
   scanView: null, // bond length (Å) shown in the viewer from a scan point, or null
   job: null, // {id, kind, status, stage, elapsed, progress, scfIters:[], geomSteps:[], cancelling}
-  orbital: null, // {channel, index}
+  orbital: null, // {channel, index}, or {custom: key, title, subtitle, kind} (showCustomCube)
+  preview: null, // {label, playing} while previewGeometry / playGeometries shows another geometry
   mode: null, // selected vibrational mode index (0-based)
   trajStep: null, // index into results.optimize.trajectory being replayed, or null
   log: [],
@@ -85,12 +86,29 @@ export function patch(obj) {
   touch();
 }
 
-/** Compare two Settings objects as far as they affect a result. */
+// Setting keys known before 0.3 (used when /api/meta has no `setting_keys`).
+export const LEGACY_SETTING_KEYS = ['theory', 'xc', 'basis', 'charge', 'spin', 'method'];
+
+/** Compare two Settings objects as far as they affect a result: every key of
+ * meta.setting_keys (the functional only for DFT; numbers compared as numbers). */
 export function sameSettings(a, b) {
   if (!a || !b) return false;
-  if (a.theory !== b.theory || a.basis !== b.basis || a.method !== b.method) return false;
-  if (Number(a.charge) !== Number(b.charge) || Number(a.spin) !== Number(b.spin)) return false;
-  if (a.theory === 'dft' && a.xc !== b.xc) return false;
+  let keys = state.meta && Array.isArray(state.meta.setting_keys) && state.meta.setting_keys.length
+    ? state.meta.setting_keys : LEGACY_SETTING_KEYS;
+  // another structure kind (crystal, stage SF): compare its own setting keys
+  const kind = state.structure && state.structure.kind;
+  const byKind = state.meta && state.meta.setting_keys_by_kind;
+  if (kind && kind !== 'molecule' && byKind && Array.isArray(byKind[kind])) keys = byKind[kind];
+  for (const k of keys) {
+    if (k === 'xc' && a.theory !== 'dft') continue;
+    const x = a[k];
+    const y = b[k];
+    if (typeof x === 'number' || typeof y === 'number') {
+      if (Number(x) !== Number(y)) return false;
+    } else if (x !== null && y !== null && typeof x === 'object' && typeof y === 'object') {
+      if (JSON.stringify(x) !== JSON.stringify(y)) return false;
+    } else if (x !== y) return false;
+  }
   return true;
 }
 

@@ -33,7 +33,10 @@ def test_diagram_labels_agree_with_scf_labels(name):
 def test_cost_classes():
     st = options.normalize_settings({})
     cost, hint, t = options.cost_summary(7, 3, st)
-    assert cost == {"scf": "light", "optimize": "light", "vibration": "light", "scan": "light"}
+    # the four core kinds; features (0.3) add their own keys through options.register_estimate
+    core = {k: cost[k] for k in ("scf", "optimize", "vibration", "scan")}
+    assert core == {"scf": "light", "optimize": "light", "vibration": "light", "scan": "light"}
+    assert set(cost) - set(core) <= set(options.ESTIMATES)
     assert hint.endswith("．")
     st = options.normalize_settings({"basis": "6-31g*", "theory": "dft"})
     cost, hint, t = options.cost_summary(96, 12, st)   # benzene B3LYP/6-31G*: Hessian 81 s measured

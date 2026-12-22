@@ -48,6 +48,13 @@ export function safeHtml(s) {
   return esc(s).replace(/&lt;(\/?)(sub|sup)&gt;/g, '<$1$2>');
 }
 
+/** Γ = 2A1 + B2 + …: every term keeps together and a line breaks only after a 「+」 (never before it).
+ * html: escaped markup (safeHtml or esc). */
+export function sumHtml(html) {
+  const terms = String(html).split(' + ');
+  return terms.map((x, i) => `<span class="nw">${x}${i < terms.length - 1 ? ' +' : ''}</span>`).join(' ');
+}
+
 export function multName(m) {
   const names = S.multNames;
   return names[m - 1] || `${m} 重項`;

@@ -444,6 +444,15 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
         sym.update(kind="no_table", schoenflies="?")
         return X0, pg, sym
 
+    # ---- the name must fit the operations (pymatgen can name a cubic group
+    # from a few operations: an S6 complex is called Th, a Th complex Th with
+    # only its 6 S6 operations)
+    group_note = ""
+    if "*" not in schoenflies and schoenflies != "C1" and group_order(schoenflies) != len(ops):
+        schoenflies, ops, group_note = _repair_group(symbols, X0, schoenflies, ops, tol)
+        if schoenflies == "C1":
+            return X0, _point_group_dict(tolerance=tol, note=group_note), sym
+
     # ---- linear molecules
     if "*" in schoenflies:
         centro = schoenflies.startswith("D")
@@ -490,14 +499,14 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
             ops_std = [np.asarray(R, float) for R in table_ops]
             classes = list(table_classes)
             shift, did = 0.0, False
-            note = ""
+            note = group_note
             if symmetrize:
                 Xs, ok = _group_average(symbols, X, ops_std, max(2 * tol, 1e-3))
                 if ok:
                     shift = float(np.max(np.linalg.norm(Xs - X, axis=1)))
                     X, did = Xs, True
                 else:
-                    note = "対称化に失敗しました（原子の対応がとれません）．入力の構造をそのまま使います．"
+                    note = group_note + "対称化に失敗しました（原子の対応がとれません）．入力の構造をそのまま使います．"
             if _crystod_step:
                 X = _crystod_convention(symbols, X, schoenflies, table_ops, table_classes, tol)
             irreps = list(ct["character_table"])
@@ -512,10 +521,193 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
                 raise
             note = (f"点群 {schoenflies} の対称操作を指標表と対応づけられませんでした．"
                     "許容誤差を変えると判定できることがあります．既約表現のラベルはつけません．")
-            return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, note, sym)
+            return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, (group_note + note), sym)
 
     note = f"点群 {schoenflies} の指標表が CrystOD にないため，既約表現のラベルはつけません．"
-    return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, note, sym)
+    return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, (group_note + note), sym)
+
+
+# ------------------------------------------------- name/operation consistency
+
+_FIXED_ORDERS = {"Ci": 2, "Cs": 2, "C3i": 6, "C5i": 10, "T": 12, "Th": 24, "Td": 24, "O": 24, "Oh": 48,
+                 "I": 60, "Ih": 120}
+
+
+def group_order(schoenflies):
+    """Order of a finite point group from its Schoenflies symbol (None if unknown)."""
+    if schoenflies in _FIXED_ORDERS:
+        return _FIXED_ORDERS[schoenflies]
+    m = re.fullmatch(r"([CDS])(\d+)([vhd]?)", schoenflies or "")
+    if not m:
+        return None
+    letter, n, sub = m.group(1), int(m.group(2)), m.group(3)
+    if letter == "C":
+        return 2 * n if sub in ("v", "h") else (n if not sub else None)
+    if letter == "D":
+        return 4 * n if sub in ("h", "d") else (2 * n if not sub else None)
+    return n if not sub and n % 2 == 0 else None  # S2n
+
+
+def _proper_part(R):
+    """(rotation order, unit axis) of R (det +1) or of -R (det -1); order 1 for E / i."""
+    P = np.asarray(R, float) * (1.0 if np.linalg.det(R) > 0 else -1.0)
+    ang = math.acos(max(-1.0, min(1.0, (np.trace(P) - 1.0) / 2.0)))
+    if ang < 1e-3:
+        return 1, None
+    w, v = np.linalg.eig(P)
+    axis = np.real(v[:, int(np.argmin(np.abs(w - 1)))])
+    return round(2 * math.pi / ang), axis / np.linalg.norm(axis)
+
+
+def _axis_rotation(axis, ang):
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + math.sin(ang) * K + (1 - math.cos(ang)) * K @ K
+
+
+def _all_operations(symbols, X0, ops, tol, max_order=120):
+    """Every point operation that maps the structure onto itself within ``tol``.
+
+    Used only when the name from CrystOD/pymatgen does not fit the number of
+    operations found. Candidate axes: the axes of the operations already
+    found, the atom positions, and the sums and cross products of the
+    positions of two atoms of the same element; on each axis C_n (n = 2..8),
+    the mirror and S_n (n = 3..12) are tested; the result is closed under
+    multiplication. Returns the list of snapped operations or None.
+    """
+    X0 = np.asarray(X0, float)
+    cand = [np.eye(3)[i] for i in range(3)] + [x for x in X0]
+    for R in ops:
+        _, a = _proper_part(R)
+        if a is not None:
+            cand.append(a)
+    el = np.array(symbols)
+    for i in range(len(X0)):
+        for j in range(i + 1, len(X0)):
+            if el[i] == el[j]:
+                cand.append(X0[i] + X0[j])
+                cand.append(np.cross(X0[i], X0[j]))
+    # normals of triangles of the smallest set of equivalent-looking atoms (threefold axes)
+    import itertools
+    groups = {}
+    for i, s in enumerate(symbols):
+        if np.linalg.norm(X0[i]) > tol:
+            groups.setdefault((s, round(float(np.linalg.norm(X0[i])), 1)), []).append(i)
+    if groups:
+        small = min(groups.values(), key=len)
+        for i, j, k in itertools.combinations(small[:24], 3):
+            cand.append(np.cross(X0[j] - X0[i], X0[k] - X0[i]))
+    axes = []
+    for v in cand:
+        n = float(np.linalg.norm(v))
+        if n < max(tol, 1e-3):
+            continue
+        v = v / n
+        if not any(abs(abs(float(v @ w)) - 1.0) < 1e-4 for w in axes):
+            axes.append(v)
+    found = [np.eye(3)]
+
+    def add(R):
+        R = _snap_operation(R)
+        if not any(np.abs(R - Q).max() < 1e-3 for Q in found):
+            found.append(R)
+
+    def valid(R):
+        return atom_permutation(X0, symbols, R, tol) is not None
+
+    if valid(-np.eye(3)):
+        add(-np.eye(3))
+    for a in axes:
+        for n in range(2, 9):
+            R = _axis_rotation(a, 2 * math.pi / n)
+            if valid(R):
+                add(R)
+        S = np.eye(3) - 2.0 * np.outer(a, a)
+        if valid(S):
+            add(S)
+        for n in range(3, 13):
+            R = S @ _axis_rotation(a, 2 * math.pi / n)
+            if valid(R):
+                add(R)
+    changed = True
+    while changed:
+        changed = False
+        for A in list(found):
+            for B in list(found):
+                C = _snap_operation(A @ B)
+                if not any(np.abs(C - Q).max() < 1e-3 for Q in found):
+                    if len(found) >= max_order or not valid(C):
+                        return None
+                    found.append(C)
+                    changed = True
+    return found
+
+
+def group_name(ops):
+    """Schoenflies symbol of a closed set of point operations (None if not recognised)."""
+    h = len(ops)
+    proper = [R for R in ops if np.linalg.det(R) > 0]
+    improper = [R for R in ops if np.linalg.det(R) < 0]
+    has_i = any(np.allclose(R, -np.eye(3), atol=1e-6) for R in improper)
+    rot = [_proper_part(R) for R in proper]
+    c3_axes = []
+    for n, a in rot:
+        if n == 3 and not any(abs(abs(float(a @ b)) - 1.0) < 1e-4 for b in c3_axes):
+            c3_axes.append(a)
+    mirrors = [_proper_part(R)[1] for R in improper if abs(np.trace(R) - 1.0) < 1e-6]
+    np_ = len(proper)
+    if len(c3_axes) >= 4:
+        base = {12: "T", 24: "O", 60: "I"}.get(np_)
+        if base is None:
+            return None
+        if h == np_:
+            return base
+        if base == "T":
+            return "Th" if has_i else "Td"
+        return base + "h"
+    k = max((n for n, _ in rot), default=1)
+    if k == 1:
+        if h == 1:
+            return "C1"
+        return "Ci" if has_i else ("Cs" if mirrors else None)
+    axis = next(a for n, a in rot if n == k)
+    sigma_h = any(abs(abs(float(m @ axis)) - 1.0) < 1e-4 for m in mirrors)
+    if np_ == k:
+        if h == k:
+            return f"C{k}"
+        if sigma_h:
+            return f"C{k}h"
+        if mirrors:
+            return f"C{k}v"
+        return f"S{2 * k}"
+    if np_ == 2 * k:
+        if h == 2 * k:
+            return f"D{k}"
+        if k == 2:
+            return "D2h" if has_i else "D2d"
+        return f"D{k}h" if sigma_h else f"D{k}d"
+    return None
+
+
+def _repair_group(symbols, X0, schoenflies, ops, tol):
+    """Name and operations that agree with each other (see ``analyze``)."""
+    full = _all_operations(symbols, X0, ops, tol)
+    name = group_name(full) if full else None
+    if name is not None and group_order(name) == len(full):
+        if name == schoenflies:
+            note = ""
+        else:
+            note = (f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
+                    f"対称操作を数え直して点群 {name} としました．")
+        return name, full, note
+    own = group_name(ops) if ops else None
+    if own is not None and group_order(own) == len(ops):
+        note = (f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
+                f"見つかった {len(ops)} 個の対称操作がつくる点群 {own} としました．")
+        return own, ops, note
+    note = (f"点群 {schoenflies} と判定されましたが，見つかった対称操作は {len(ops)} 個で，"
+            f"この点群の位数 {group_order(schoenflies)} と合いません．既約表現のラベルはつけません．")
+    return schoenflies, ops, note
 
 
 def _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, note, sym):
@@ -713,19 +905,29 @@ def _ao_rep(mol, R, perm):
     return _ao_representation(mol, np.asarray(R, float), perm)
 
 
+def _ao_rep_list(mol, ops, coords, symbols, ptol):
+    """AO representation matrix of every operation, or None if an operation
+    does not map the atoms onto each other within ``ptol``."""
+    out = []
+    for R in ops:
+        perm = atom_permutation(coords, symbols, R, ptol)
+        if perm is None:
+            return None
+        out.append(_ao_rep(mol, R, perm))
+    return out
+
+
 def _table_mo_labels(mol, S, C, e, coords, symbols, sym, ptol):
     ct, rot, chars = _table(sym)
     ops = sym["ops"]
     h = len(ops)
     per_op = _per_op_chars(sym, rot, chars)
     dims, norms = _irrep_dims_and_norms(per_op, h, chars)
-    SG = []
-    for R in ops:
-        perm = atom_permutation(coords, symbols, R, ptol)
-        if perm is None:
-            n = C.shape[1]
-            return [""] * n, [""] * n, "構造が点群の対称性をもたないため，軌道のラベルをつけられません．"
-        SG.append(S @ _ao_rep(mol, R, perm))
+    G = _ao_rep_list(mol, ops, coords, symbols, ptol)
+    if G is None:
+        n = C.shape[1]
+        return [""] * n, [""] * n, "構造が点群の対称性をもたないため，軌道のラベルをつけられません．"
+    SG = [S @ Gk for Gk in G]
     n = C.shape[1]
     e_ev = np.asarray(e) * HARTREE_TO_EV
     order = np.argsort(e_ev, kind="stable")
@@ -1021,3 +1223,367 @@ def _vib_linear(out, symbols, coords, Q, sym, ptol):
         out["gamma"] = [("Σ+", n - 1), ("Π", n - 2)]
     if unclear:
         out["note"] = f"{unclear} 個の振動モードは σ，π を決められませんでした．"
+
+
+# ------------------------------------------------- public helpers (0.3)
+#
+# Frame: every helper below works in the working frame of the structure, i.e.
+# the frame of ``sym["ops"]`` (3x3 matrices acting on column vectors of
+# Cartesian coordinates, Å, molecule centred at the origin). Functions transform
+# as (O_R f)(r) = f(R^-1 r): the coefficients a of a linear function a·r go to
+# R a, of a rotation (axial vector) to det(R) R a, and the 3x3 matrix A of a
+# quadratic form r^T A r goes to R A R^T. Irrep names are lower case
+# ("a1", "e1u", "t2g", "e'"), as in the orbital and mode labels.
+
+QUADRATIC_NAMES = ["x2", "y2", "z2", "xy", "xz", "yz"]
+_QUAD_IDX = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+# preferred names of quadratic functions (coefficients on x2, y2, z2, xy, xz, yz),
+# tried in this order; the result lists them in _QUAD_DISPLAY order
+_QUAD_CANDIDATES = [
+    ("x2", [1, 0, 0, 0, 0, 0]), ("y2", [0, 1, 0, 0, 0, 0]), ("z2", [0, 0, 1, 0, 0, 0]),
+    ("xy", [0, 0, 0, 1, 0, 0]), ("xz", [0, 0, 0, 0, 1, 0]), ("yz", [0, 0, 0, 0, 0, 1]),
+    ("x2+y2", [1, 1, 0, 0, 0, 0]), ("x2-y2", [1, -1, 0, 0, 0, 0]),
+    ("x2+y2+z2", [1, 1, 1, 0, 0, 0]), ("2z2-x2-y2", [-1, -1, 2, 0, 0, 0]),
+]
+_QUAD_DISPLAY = ["x2+y2+z2", "x2+y2", "x2", "y2", "z2", "2z2-x2-y2", "x2-y2", "xy", "xz", "yz"]
+
+
+def table_info(sym):
+    """Characters of the irreps on the operations of ``sym["ops"]``.
+
+    For ``sym["kind"] == "table"``: ``{"irreps": [lower-case names in table
+    order], "dims": [int], "characters": ndarray (n_irreps, n_ops) — the
+    character of each operation of sym["ops"] (same order) in each irrep,
+    "classes": sym["classes"], "norms": [Σ_R |χ(R)|² / h]}``. CrystOD tables are
+    real: a pair of complex-conjugate irreps (C3, S4, C6h, T, Th, …) is one
+    "physically irreducible" row of dimension 2 with norm 2 (the norm is 1 for
+    every true irrep). ``None`` for the kinds ``linear``, ``atom``,
+    ``no_table`` and ``c1``.
+    """
+    if not sym or sym.get("kind") != "table":
+        return None
+    ct, rot, chars = _table(sym)
+    per_op = _per_op_chars(sym, rot, chars)
+    h = len(sym["ops"])
+    dims, norms = _irrep_dims_and_norms(per_op, h, chars)
+    names = list(per_op)
+    return {"irreps": [lower_irrep(k) for k in names], "dims": [dims[k] for k in names],
+            "characters": np.array([per_op[k] for k in names], float),
+            "classes": list(sym["classes"]), "norms": [norms[k] for k in names]}
+
+
+def ao_representations(mol, sym):
+    """``(S, [G_R for R in sym["ops"]])`` for a PySCF Mole in the working frame.
+
+    ``S`` is the AO overlap matrix (spherical AOs, ``mol.cart`` must be False).
+    ``G_R`` is the AO representation matrix of the operation R (atom
+    permutation included), *not* multiplied by S: if the column c holds the AO
+    coefficients of an orbital φ, then ``G_R @ c`` holds those of the rotated
+    orbital (O_R φ)(r) = φ(R^-1 r). So for an MO coefficient matrix C the
+    rotated orbitals are ``G_R @ C``, the character of a set of orbitals is
+    ``tr(C.T @ S @ G_R @ C)``, and the matrix of O_R between orbitals is
+    ``C.T @ S @ G_R @ C``. The atom permutation uses the tolerance of the MO
+    labels (1e-3 Å for a symmetrised structure, else 2 × tolerance). The list
+    is empty for kinds without operations (``c1``, ``linear``, ``atom``,
+    ``no_table``). Raises ValueError if the geometry does not have the symmetry
+    of ``sym`` or the basis is Cartesian.
+    """
+    if mol.cart:
+        raise ValueError("ao_representations needs spherical AOs (mol.cart = False)")
+    S = mol.intor_symmetric("int1e_ovlp")
+    ops = sym.get("ops") or []
+    if not ops:
+        return S, []
+    coords = mol.atom_coords(unit="Angstrom")
+    symbols = [mol.atom_pure_symbol(i) for i in range(mol.natm)]
+    ptol = 1e-3 if sym.get("symmetrized") else max(2 * sym["tolerance"], 1e-3)
+    G = _ao_rep_list(mol, ops, coords, symbols, ptol)
+    if G is None:
+        raise ValueError("the geometry does not have the symmetry of sym")
+    return S, G
+
+
+def _quad_matrix(R):
+    """6x6 matrix of R on the coefficients of x2, y2, z2, xy, xz, yz (A -> R A R^T)."""
+    R = np.asarray(R, float)
+    M = np.zeros((6, 6))
+    for j, (a, b) in enumerate(_QUAD_IDX):
+        A = np.zeros((3, 3))
+        A[a, b] += 0.5
+        A[b, a] += 0.5
+        B = R @ A @ R.T
+        for i, (p, q) in enumerate(_QUAD_IDX):
+            M[i, j] = B[p, q] if p == q else B[p, q] + B[q, p]
+    return M
+
+
+def _isotypic_projectors(info, mats):
+    """{irrep: P} with P = d / (h · norm) Σ_R χ(R) D(R) (projector on the isotypic subspace)."""
+    h = len(mats)
+    out = {}
+    for name, d, chi, nrm in zip(info["irreps"], info["dims"], info["characters"], info["norms"]):
+        out[name] = (d / (h * nrm)) * sum(c * D for c, D in zip(chi, mats))
+    return out
+
+
+def _rank(M, tol=1e-6):
+    if M.size == 0:
+        return 0
+    return int(np.sum(np.linalg.svd(M, compute_uv=False) > tol))
+
+
+def _poly_name(v, names):
+    """'x2-y2', '0.5x2+xy', … from coefficients (fallback naming)."""
+    v = np.asarray(v, float)
+    v = v / v[np.argmax(np.abs(v) > 1e-6)]
+    parts = []
+    for c, n in zip(v, names):
+        if abs(c) < 1e-6:
+            continue
+        sign = "-" if c < 0 else "+"
+        mag = abs(c)
+        coef = "" if abs(mag - 1) < 1e-6 else (f"{mag:.0f}" if abs(mag - round(mag)) < 1e-6 else f"{mag:.3g}")
+        parts.append(f"{sign}{coef}{n}")
+    text = "".join(parts)
+    return text[1:] if text.startswith("+") else text
+
+
+def _basis_names(P, candidates, names):
+    """Names of functions spanning the image of P: preferred candidates first,
+    then a row-echelon basis of what is left."""
+    dim = _rank(P)
+    if dim == 0:
+        return []
+    picked, vecs = [], []
+    for name, v in candidates:
+        v = np.asarray(v, float)
+        if np.linalg.norm(P @ v - v) > 1e-6 * max(1.0, np.linalg.norm(v)):
+            continue                      # not inside the isotypic subspace
+        if _rank(np.array(vecs + [v])) <= len(vecs):
+            continue                      # dependent on those already picked
+        picked.append(name)
+        vecs.append(v)
+        if len(vecs) == dim:
+            break
+    if len(vecs) < dim:                   # left-over directions: orthogonal complement in the image
+        U, sv, _ = np.linalg.svd(P)
+        img = U[:, sv > 1e-6]
+        if vecs:
+            Q, _ = np.linalg.qr(np.array(vecs).T)
+            img = img - Q @ (Q.T @ img)
+        U2, sv2, _ = np.linalg.svd(img)
+        for k in range(dim - len(vecs)):
+            picked.append(_poly_name(U2[:, k], names))
+    return picked
+
+
+def _linear_function_irreps(centro):
+    if centro:
+        f = {"x": "πu", "y": "πu", "z": "σu+", "rx": "πg", "ry": "πg", "rz": "σg-"}
+        quad = {"σg+": ["x2+y2", "z2"], "πg": ["xz", "yz"], "δg": ["x2-y2", "xy"]}
+        vec = {"σu+": ["z"], "πu": ["x", "y"]}
+        rot = {"σg-": ["rz"], "πg": ["rx", "ry"]}
+    else:
+        f = {"x": "π", "y": "π", "z": "σ+", "rx": "π", "ry": "π", "rz": "σ-"}
+        quad = {"σ+": ["x2+y2", "z2"], "π": ["xz", "yz"], "δ": ["x2-y2", "xy"]}
+        vec = {"σ+": ["z"], "π": ["x", "y"]}
+        rot = {"σ-": ["rz"], "π": ["rx", "ry"]}
+    f["x2"] = f["y2"] = None                   # x2, y2 alone mix σ+ and δ
+    f["z2"] = "σg+" if centro else "σ+"
+    f["xy"] = "δg" if centro else "δ"
+    f["xz"] = f["yz"] = "πg" if centro else "π"
+    f["x2+y2"] = "σg+" if centro else "σ+"
+    f["x2-y2"] = "δg" if centro else "δ"
+    f.update(vector=vec, rotation=rot, quadratic=quad)
+    return f
+
+
+def function_irreps(sym):
+    """Irreps of x, y, z, of the rotations rx, ry, rz and of the quadratic functions.
+
+    Components are defined in the working frame of the structure (the frame of
+    ``sym["ops"]``, see the note above table_info). For the kind ``table`` they
+    are found by projection with the characters of ``table_info`` (no
+    hand-written tables): ``{"x": "b1", "y": "b2", "z": "a1", "rx": …, "ry": …,
+    "rz": …, "x2": …, "y2": …, "z2": …, "xy": …, "xz": …, "yz": …,
+    "vector": {irrep: ["x", ...]}, "rotation": {irrep: ["rx", ...]},
+    "quadratic": {irrep: [names]}}``. A single component gets the irrep it
+    belongs to, or None when it is not a basis function of one irrep by itself
+    (x2 in C3v mixes a1 and e). Partners of a degenerate irrep are listed
+    together (``"e1u": ["x", "y"]``). Quadratic functions are named by preferred
+    forms (x2, y2, z2, xy, xz, yz, x2+y2, x2-y2, x2+y2+z2, 2z2-x2-y2), so that
+    e.g. D3h gives ``"a1'": ["x2+y2", "z2"], "e'": ["x2-y2", "xy"]``; a
+    direction that none of them covers gets a numeric name such as
+    "0.5x2+xy".
+
+    Kind ``linear`` (C∞v / D∞h, molecular axis z): closed form with the names
+    of the vibrational labels of the app — σ+ / π / δ (C∞v), σg+ / σu+ / πg /
+    πu / δg (D∞h); rz is σ- (σg- in D∞h); x2 and y2 alone are None, "x2+y2" and
+    "x2-y2" are given as extra keys. Kind ``c1``: everything is "a". Kinds
+    ``atom`` and ``no_table``: None (no table in this app).
+    """
+    kind = (sym or {}).get("kind")
+    if kind == "linear":
+        return _linear_function_irreps(bool(sym.get("centro")))
+    if kind == "c1":
+        out = {k: "a" for k in ["x", "y", "z", "rx", "ry", "rz"] + QUADRATIC_NAMES}
+        out.update(vector={"a": ["x", "y", "z"]}, rotation={"a": ["rx", "ry", "rz"]},
+                   quadratic={"a": list(QUADRATIC_NAMES)})
+        return out
+    info = table_info(sym)
+    if info is None:
+        return None
+    ops = [np.asarray(R, float) for R in sym["ops"]]
+    out = {}
+    groups = {}
+    for label, mats, comps in (
+            ("vector", ops, ["x", "y", "z"]),
+            ("rotation", [np.linalg.det(R) * R for R in ops], ["rx", "ry", "rz"]),
+            ("quadratic", [_quad_matrix(R) for R in ops], QUADRATIC_NAMES)):
+        P = _isotypic_projectors(info, mats)
+        n = len(comps)
+        cands = ([(c, np.eye(n)[i]) for i, c in enumerate(comps)] if label != "quadratic"
+                 else _QUAD_CANDIDATES)
+        g = {}
+        for name in info["irreps"]:
+            found = _basis_names(P[name], cands, comps)
+            if label == "quadratic":
+                found.sort(key=lambda t: _QUAD_DISPLAY.index(t) if t in _QUAD_DISPLAY else len(_QUAD_DISPLAY))
+            if found:
+                g[name] = found
+        for i, c in enumerate(comps):
+            e = np.eye(n)[i]
+            hit = [name for name in info["irreps"] if np.linalg.norm(P[name] @ e - e) < 1e-6]
+            out[c] = hit[0] if hit else None
+        groups[label] = g
+    out.update(groups)
+    return out
+
+
+def direct_product(sym, irrep_a, irrep_b):
+    """Decomposition of irrep_a ⊗ irrep_b: ``{irrep (lower case): multiplicity}``.
+
+    Kind ``table`` only (names in either case); from the characters on the
+    operations of ``sym["ops"]``: n_Γ = Σ_R χ_a(R) χ_b(R) χ_Γ(R) / (h · norm_Γ).
+    A complex-conjugate pair row of CrystOD (norm 2) is counted as one
+    two-dimensional irrep. Raises ValueError for other kinds or unknown names.
+    """
+    info = table_info(sym)
+    if info is None:
+        raise ValueError("direct_product needs a point group with a character table")
+    idx = {n.lower(): i for i, n in enumerate(info["irreps"])}
+    try:
+        a = info["characters"][idx[str(irrep_a).lower()]]
+        b = info["characters"][idx[str(irrep_b).lower()]]
+    except KeyError as exc:
+        raise ValueError(f"unknown irrep {exc}") from None
+    chi = a * b
+    h = len(sym["ops"])
+    out = {}
+    for name, c, nrm in zip(info["irreps"], info["characters"], info["norms"]):
+        n = float(chi @ c) / (h * nrm)
+        k = int(round(n))
+        if abs(n - k) > 1e-6:
+            raise ValueError(f"non-integer multiplicity {n} of {name}")
+        if k:
+            out[name] = k
+    return out
+
+
+# ------------------------------------------- helpers for excited states (0.3, stage SB)
+#
+# Appended for the state labels of features/excited.py. Same conventions as above:
+# operations act on Cartesian column vectors of the working frame, functions
+# transform as (O_R f)(r) = f(R^-1 r), irrep names of table_info are lower case.
+
+def ao_operation(mol, sym, R):
+    """AO representation matrix G_R (not multiplied by S) of any operation R that
+    maps the molecule onto itself, e.g. a rotation by an arbitrary angle about the
+    axis of a linear molecule (not one of ``sym["ops"]``). Same convention and
+    atom tolerance as ``ao_representations``. Raises ValueError when R does not map
+    the atoms onto atoms of the same element or the basis is Cartesian."""
+    if mol.cart:
+        raise ValueError("ao_operation needs spherical AOs (mol.cart = False)")
+    coords = mol.atom_coords(unit="Angstrom")
+    symbols = [mol.atom_pure_symbol(i) for i in range(mol.natm)]
+    ptol = 1e-3 if (sym or {}).get("symmetrized") else max(2 * (sym or {}).get("tolerance", 0.1), 1e-3)
+    perm = atom_permutation(coords, symbols, np.asarray(R, float), ptol)
+    if perm is None:
+        raise ValueError("the operation does not map the molecule onto itself")
+    return _ao_rep(mol, R, perm)
+
+
+def match_characters(sym, chi, dim):
+    """Irrep (lower case) whose characters on ``sym["ops"]`` equal ``chi`` for a set
+    of ``dim`` functions (max deviation ≤ SET_MATCH_TOL), or None. Kind ``table`` only
+    (None otherwise). A set that is not one irrep (accidental degeneracy, an
+    incomplete degenerate set) gives None."""
+    info = table_info(sym)
+    if info is None:
+        return None
+    chi = np.asarray(chi, float)
+    best, dev = None, np.inf
+    for name, d, c in zip(info["irreps"], info["dims"], info["characters"]):
+        if d != dim:
+            continue
+        dd = float(np.max(np.abs(c - chi)))
+        if dd < dev:
+            best, dev = name, dd
+    return best if dev <= SET_MATCH_TOL else None
+
+
+def irrep_weights(sym, diag_chars):
+    """Weight of every irrep in ONE function v from its diagonal characters
+    ``diag_chars[k] = <v, O(R_k) v> / <v, v>`` on ``sym["ops"]``:
+    ``w_Γ = d_Γ / (h · norm_Γ) Σ_R χ_Γ(R) <v, O(R) v>`` (the projection of v on the
+    isotypic subspace of Γ; the weights add up to 1). ``{irrep: weight}``, kind
+    ``table`` only (None otherwise)."""
+    info = table_info(sym)
+    if info is None:
+        return None
+    x = np.asarray(diag_chars, float)
+    h = len(x)
+    return {name: float(d * (c @ x) / (h * nrm))
+            for name, d, c, nrm in zip(info["irreps"], info["dims"], info["characters"], info["norms"])}
+
+
+def linear_irrep(rot_chars, angles, sigma_v_char=None, inversion_char=None, dim=1, min_weight=ORBITAL_WEIGHT_MIN):
+    """Irrep of a set of ``dim`` functions of a linear molecule (axis z) from its
+    characters: ``rot_chars[k]`` under the rotation by ``angles[k]`` about z,
+    ``sigma_v_char`` under the mirror plane xz (needed only for Σ±), and
+    ``inversion_char`` under the inversion (D∞h, else None). Returns the upper-case
+    state name 'Σ+', 'Σ-', 'Π', 'Δ', 'Φ' with g/u for D∞h ('Σu+', 'Πg'), or None
+    when the set is not clearly one irrep (weights below ``min_weight``). Works for
+    a complete degenerate pair (χ(φ) = 2 cos mφ) and for a single partner
+    (χ(φ) = cos mφ)."""
+    f = np.asarray(rot_chars, float)
+    a = np.asarray(angles, float)
+    w = {}
+    for m in range(4):
+        w[m] = float(np.mean(f * np.cos(m * a))) * (1.0 if m == 0 else 2.0) / dim
+    # complete pair: χ = 2 cos mφ -> 2/2 = 1; single partner: χ = cos mφ -> 1/1 = 1; Σ: 1
+    m_best = max(w, key=lambda k: w[k])
+    if w[m_best] < min_weight:
+        return None
+    name = "ΣΠΔΦ"[m_best]
+    par = ""
+    if inversion_char is not None:
+        p = float(inversion_char) / dim
+        if p >= min_weight:
+            par = "g"
+        elif p <= -min_weight:
+            par = "u"
+        else:
+            return None
+    sign = ""
+    if m_best == 0:
+        if sigma_v_char is None:
+            return None
+        s = float(sigma_v_char) / dim
+        if s >= min_weight:
+            sign = "+"
+        elif s <= -min_weight:
+            sign = "-"
+        else:
+            return None
+    return name + par + sign

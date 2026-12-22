@@ -1,0 +1,42 @@
+D3(BJ) reference data used by OrbiTUS (src/orbitus/engine/d3/d3bj.py)
+=====================================================================
+
+File: d3bj_reference.npz (NumPy, float64), arrays
+
+  c6_upper       reference C6 coefficients C6ref_AB(a, b) (atomic units) for the element pairs
+                 Z_A <= Z_B (index order of numpy.triu_indices(104); index 0 = dummy, 1..103 = H..Lr),
+                 up to 7 x 7 reference systems per pair
+  ref_cn         coordination numbers of the reference systems, (104, 7); -1 = no reference
+  r4_over_r2     <r^4>/<r^2> expectation values per element (the code forms
+                 Q = sqrt(0.5 * <r^4>/<r^2> * sqrt(Z)); C8 = 3 C6 Q_A Q_B)
+  rcov_angstrom  covalent radii of P. Pyykkoe and M. Atsumi, Chem. Eur. J. 15, 188-197 (2009) (as cited in tad-mctc), metals
+                 reduced by 10 %, in Angstrom (the code converts to Bohr and scales by 4/3)
+  source         text naming the files below
+
+These numbers were published with the DFT-D3 method:
+
+  S. Grimme, J. Antony, S. Ehrlich, H. Krieg, J. Chem. Phys. 132, 154104 (2010).
+  S. Grimme, S. Ehrlich, L. Goerigk, J. Comput. Chem. 32, 1456 (2011).
+
+They were read (not code, only the number tables) from
+
+  tad-dftd3 0.7.0 (PyPI), Apache License 2.0, Copyright the tad-dftd3 authors (Grimme group):
+    tad_dftd3/reference-c6.pt             -> c6_upper
+    tad_dftd3/reference.py (_load_cn)      -> ref_cn
+    tad_dftd3/data/r4r2.py (_r4_over_r2)   -> r4_over_r2
+  tad-mctc 0.11.3 (PyPI), Apache License 2.0:
+    tad_mctc/data/radii.py (_COV_2009)     -> rcov_angstrom
+
+OrbiTUS uses the data for H..Rn (Z <= 86) only. For Cm and Md these files give results that differ
+from the dftd3 1.7.0 library; heavier elements are refused.
+
+The D3(BJ) damping parameters (s6, s8, a1, a2) in d3bj.py were read from the parameter table of the
+`dftd3` Python package 1.7.0 (simple-dftd3; file dftd3/parameters.toml, entries d3.bj) and are
+identical to tad-dftd3 0.7.0's tad_dftd3/param/parameters.toml. The D3 code itself was written for
+OrbiTUS from the equations of the two papers above; no code of dftd3 / simple-dftd3 (LGPL) or
+tad-dftd3 is included.
+
+The regeneration script (gen_d3_data.py) is described in the OrbiTUS 0.3 stage report SBd.
+
+Apache License 2.0: the full text is in LICENSE-Apache-2.0 next to this file (a byte-identical copy of the
+LICENSE file shipped in tad_dftd3-0.7.0.dist-info/licenses/; tad-mctc 0.11.3 ships the same file).

@@ -1,0 +1,33 @@
+/* Stage SB: excited states (dialog, tab) and the solvent setting. */
+.exc-dialog .exc-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.exc-dialog .lbl { font-size: 13.5px; color: var(--ink-2); font-weight: 600; min-width: 120px; }
+.exc-dialog input[type="number"] { width: 80px; height: 30px; }
+.exc-dialog .sub, .exc-content .sub, .env-note { color: var(--muted); font-size: 13px; }
+.exc-method { font-size: 13.5px; padding: 6px 10px; border-left: 3px solid var(--accent); background: #FBFCFC; margin: 8px 0 6px; line-height: 1.5; }
+.exc-content { display: flex; flex-direction: column; min-height: 0; }
+.exc-box { flex: 0 0 auto; height: 300px; min-height: 0; }
+@media (max-height: 820px) { .exc-box { height: 250px; } }
+.exc-hint { font-size: 12px; color: var(--muted); line-height: 1.35; flex: 1 1 260px; }
+.exc-sel { margin-top: 8px; }
+.exc-sel h3 { flex-wrap: wrap; }
+.exc-sel-rule { font-size: 13.5px; margin-bottom: 4px; }
+.exc-diagram { overflow-x: auto; }
+.exc-diagram svg { display: block; max-width: 100%; }
+.exc-nto { margin-top: 4px; }
+.exc-nto-help { margin-top: 4px; line-height: 1.45; }
+.exc-tbl-head { margin-top: 10px; margin-bottom: 4px; font-size: 14px; flex: 0 0 auto; }
+.exc-tbl { max-height: 300px; flex: 0 0 auto; }
+.exc-table td.exc-cfg { font-size: 12.5px; line-height: 1.35; white-space: normal; min-width: 170px; }
+.exc-ok { color: var(--accent-dark); font-weight: 700; }
+.exc-no { color: #8C98A3; }
+.exc-unk { color: var(--muted); }
+.exc-rules { margin-top: 10px; }
+.exc-rules p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; }
+.exc-notes { font-size: 13px; }
+/* solvent control (詳細設定) */
+.env-row { display: flex; align-items: center; gap: 8px; }
+.env-row select { flex: 1 1 auto; }
+.env-eps { font-size: 13px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.env-note { margin-top: 3px; line-height: 1.45; }
+.env-gas { color: var(--warn); }
+.env-chip { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); border: 1px solid #F3D19A; white-space: nowrap; }

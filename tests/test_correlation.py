@@ -117,8 +117,10 @@ def test_cost_model_correlation_and_scan():
     assert t["scf"] > m["scf"] > hf["scf"]
     # benzene CCSD(T)/6-31G: measured 0.5 s SCF + 3.8 s correlation on the calibration machine
     assert 4.3 <= t["scf"] / options.SAFETY <= 15
+    core = {"scf", "optimize", "vibration", "scan"}
     for d in (hf, t, m):
-        assert set(d) == {"scf", "optimize", "vibration", "scan"}
+        # the core keys, plus only the estimates registered by features (0.3)
+        assert set(d) >= core and set(d) - core <= set(options.ESTIMATES)
     cost, hint, secs = options.cost_summary(10, 2, settings(), 2, n_scan=41)
     assert secs["scan"] == pytest.approx(41 * secs["scf"])
     assert hint.startswith("基底関数 10 個．") and hint.count("．") == 2

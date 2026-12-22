@@ -90,6 +90,55 @@ def check_fragments(symbols, left, right):
                            "左右の化学式の原子数の合計が分子と一致するようにしてください．")
 
 
+SYMMETRY_MESSAGE = ("この構造では分子軌道ダイアグラムを描けません．図を描くライブラリ（CrystOD）が内部で点群を判定すると，"
+                    "点群 {name} という名前と，見つかった対称操作の数（{n} 個，{name} なら {order} 個）が食い違うためです．"
+                    "既約表現のラベルつきの軌道エネルギーは「① エネルギー準位を計算」の図で見られます．")
+
+
+def _write_crystod_input(path, symbols, coords, tolerance):
+    """The XYZ file PyscfDiagram reads (our working frame, see symmetry.orientation_for_crystod)."""
+    from . import symmetry
+    xin = symmetry.orientation_for_crystod(symbols, coords, max(float(tolerance), 0.01))
+    xyzio.write_xyz(path, symbols, xin, "OrbiTUS working geometry")
+
+
+def _crystod_mismatch(path, tolerance):
+    """(name, n_ops, order) when CrystOD's own detection on the file gives a group with a
+    character table whose order differs from the number of operations (PyscfDiagram then
+    stops with SystemExit), else None. Same condition as symmetry._repair_group."""
+    from crystod import mol as cmol
+    from . import symmetry
+    try:
+        sch, ops = cmol.get_symmetry(cmol.load_molecule(path), max(float(tolerance), 0.01))
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        return None
+    sch = str(sch)
+    if "*" in sch or cmol.SCHOENFLIES_TO_HM.get(sch) is None:
+        return None
+    order = symmetry.group_order(sch)
+    if order is not None and order != len(ops):
+        return sch, len(ops), order
+    return None
+
+
+def check_symmetry(symbols, coords, tolerance=0.1):
+    """Raise DiagramError("modiagram_symmetry") before any SCF when CrystOD cannot draw the diagram."""
+    tmp = tempfile.mkdtemp(prefix="orbitus-modiagram-", dir=os.environ.get("PYSCF_TMPDIR") or None)
+    try:
+        path = os.path.join(tmp, "molecule.xyz")
+        _write_crystod_input(path, symbols, coords, tolerance)
+        bad = _crystod_mismatch(path, tolerance)
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+    if bad:
+        name, n, order = bad
+        raise DiagramError("modiagram_symmetry", SYMMETRY_MESSAGE.format(name=name, n=n, order=order),
+                           f"crystod.mol.get_symmetry: {name} with {n} operations (order of {name}: {order})")
+
+
 def run(symbols, coords, settings, tolerance=0.1, left="", right=""):
     """Returns ``{"html", "left", "right", "note", "homo", "lumo"}``."""
     if len(symbols) < 2:
@@ -113,9 +162,12 @@ def run(symbols, coords, settings, tolerance=0.1, left="", right=""):
     xyz = os.path.join(tmp, "molecule.xyz")
     out = os.path.join(tmp, "diagram.html")
     try:
-        from . import symmetry
-        xin = symmetry.orientation_for_crystod(symbols, coords, max(float(tolerance), 0.01))
-        xyzio.write_xyz(xyz, symbols, xin, "OrbiTUS working geometry")
+        _write_crystod_input(xyz, symbols, coords, tolerance)
+        bad = _crystod_mismatch(xyz, tolerance)
+        if bad:
+            name, n, order = bad
+            raise DiagramError("modiagram_symmetry", SYMMETRY_MESSAGE.format(name=name, n=n, order=order),
+                               f"crystod.mol.get_symmetry: {name} with {n} operations (order of {name}: {order})")
         try:
             d = cmol.PyscfDiagram(xyz, tolerance=max(float(tolerance), 0.01), left_spec=left, right_spec=right,
                                   basis=settings["basis"], theory=theory, xc=settings["xc"],

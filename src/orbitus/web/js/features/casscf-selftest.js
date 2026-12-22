@@ -1,0 +1,91 @@
+// Self-test steps of the CASSCF feature (orders 500–): ethylene CAS(2,2) chosen by clicking the
+// HOMO and LUMO levels in the selection mode of 「エネルギー準位」, run, and a natural orbital in 3D.
+import { state, set } from '../store.js';
+import { orbView } from '../actions.js';
+import { registerSelfTest } from '../registry.js';
+
+/** Click an SVG element of the level diagram like a mouse (pointerdown + pointerup at its centre). */
+function clickSvg(el) {
+  const svg = el.ownerSVGElement;
+  const r = el.getBoundingClientRect();
+  const o = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, bubbles: true, pointerId: 1, isPrimary: true };
+  svg.dispatchEvent(new PointerEvent('pointerdown', o));
+  svg.dispatchEvent(new PointerEvent('pointerup', o));
+}
+
+registerSelfTest({
+  name: 'casscf_ethylene_pick',
+  order: 500,
+  run: async (T) => {
+    const { $, $$, sleep, waitFor, check, actionButton, runAction, loadExampleViaMenu, waitSettled, setHfSto3g } = T;
+    await waitSettled();
+    await loadExampleViaMenu('C2H4');
+    setHfSto3g();
+    await waitSettled();
+    await runAction('scf');
+    const scf = state.results.scf;
+    const homo = scf.homo.index;
+    const b = actionButton('casscf');
+    check(b && !b.disabled, `CASSCF action disabled: ${b ? b.title : 'missing'}`);
+    b.click();
+    await waitFor(() => $('#page-levels .cas-pick') && !$('#page-levels .pick-slot').hidden, 5000, 'selection bar');
+    check(state.tab === 'levels', `tab ${state.tab}`);
+    const bar = $('#page-levels .cas-pick');
+    const clear = $$('#page-levels .cas-pick button').find((x) => x.textContent === '選択を消す');
+    clear.click();
+    await sleep(80);
+    check(bar.textContent.indexOf('CAS(0 電子，0 軌道)') >= 0, `after clear: ${bar.textContent.slice(0, 80)}`);
+    const hit = (i) => $(`#page-levels svg.lvl-svg rect.hit[data-idx="${i}"]`);
+    check(hit(homo) && hit(homo + 1), 'HOMO / LUMO bars not on screen');
+    clickSvg(hit(homo));
+    await sleep(80);
+    clickSvg(hit(homo + 1));
+    await waitFor(() => bar.textContent.indexOf('CAS(2 電子，2 軌道)') >= 0, 3000, 'CAS(2,2) in the bar');
+    check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'two highlighted levels');
+    check(bar.textContent.indexOf('行列式 4 個') >= 0, `determinants: ${bar.textContent}`);
+    // 「形を見る」 shows the HOMO without changing the selection
+    const eye = $(`#page-levels svg.lvl-svg circle.hit-eye[data-idx="${homo}"]`);
+    check(eye, 'no 「形を見る」 button');
+    clickSvg(eye);
+    await waitFor(() => state.orbital && state.orbital.index === homo && !orbView.loading, 8000, 'HOMO shown');
+    check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'selection kept after 形を見る');
+    const run = $('#page-levels .cas-run');
+    check(run && !run.disabled, 'run button disabled');
+    const prev = state.job ? state.job.id : null;
+    run.click();
+    await waitFor(() => state.job && state.job.id !== prev, 8000, 'casscf start');
+    const j = state.job;
+    await waitFor(() => j.status !== 'running', 10000, 'casscf finish');
+    check(j.status === 'done', `casscf ended ${j.status}`);
+    await sleep(200);
+    const res = state.results.casscf;
+    check(res && res.ncas === 2 && res.nelecas[0] + res.nelecas[1] === 2, 'no CAS(2,2) result');
+    const sum = res.natural.reduce((s, n) => s + n.occupation, 0);
+    check(Math.abs(sum - 2) < 1e-6, `occupations sum ${sum}`);
+    check($('#page-levels .pick-slot').hidden, 'selection bar still shown after the run');
+    check(state.tab === 'casscf', `tab after run: ${state.tab}`);
+    const rows = $$('#page-casscf table.cas-nat tbody tr');
+    check(rows.length === 2, `${rows.length} natural orbital rows`);
+    return `ethylene STO-3G CAS(2,2): E = ${res.e_cas_ev.toFixed(4)} eV, ΔE = ${res.e_diff_ev.toFixed(4)} eV, ` +
+      `occupations ${res.natural.map((n) => `${n.label} ${n.occupation.toFixed(4)}`).join(', ')} (sum ${sum.toFixed(6)})`;
+  },
+});
+
+registerSelfTest({
+  name: 'casscf_natural_orbital',
+  order: 510,
+  run: async (T) => {
+    const { $, $$, waitFor, check } = T;
+    const res = state.results.casscf;
+    check(res, 'no CASSCF result (previous step failed)');
+    set('tab', 'casscf');
+    await waitFor(() => $$('#page-casscf table.cas-nat tbody tr').length === res.natural.length, 3000, 'table');
+    $$('#page-casscf table.cas-nat tbody tr')[0].click();
+    await waitFor(() => state.orbital && typeof state.orbital.custom === 'string' && !orbView.loading, 8000, 'natural orbital cube');
+    check(state.orbital.custom.startsWith('casscf|'), `custom key ${state.orbital.custom}`);
+    await waitFor(() => $('#page-casscf table.cas-nat tr.sel'), 2000, 'row marked');
+    const svg = $('#page-casscf .cas-chart svg');
+    check(svg && $$('line', svg).length > 0, 'occupation chart not drawn');
+    return `shown "${state.orbital.title}" (${state.orbital.subtitle})`;
+  },
+});

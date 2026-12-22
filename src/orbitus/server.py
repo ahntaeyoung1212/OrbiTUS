@@ -24,11 +24,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import numpy as np
 
-from . import __version__
+from . import __version__, features, jobkinds, registry
 from . import settings as settings_mod
 from .engine import options, xyzio
+from .errors import ApiError
 from .jobs import Busy, JobManager, PreviousJobEnding
-from .session import Session, safe_name
+from .session import Session, json_part, safe_name
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 MAX_BODY = 20 * 1024 * 1024
@@ -46,15 +47,6 @@ MIME = {
 PLACEHOLDER = ("<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\">"
                "<meta name=\"orbitus-token\" content=\"__ORBITUS_TOKEN__\"><title>OrbiTUS</title></head>"
                "<body><p>OrbiTUS: 画面（web/index.html）はまだありません．API は動いています．</p></body></html>")
-
-
-class ApiError(Exception):
-    def __init__(self, status, code, message, detail=""):
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.detail = detail
 
 
 def _json_default(o):
@@ -97,6 +89,7 @@ class App:
 
     def __init__(self, workspace_root=None, port=0, selftest=None, settings_file=None):
         self.token = secrets.token_urlsafe(24)
+        features.load_all()
         # results folder: --workspace / $ORBITUS_WORKSPACE > settings file > ~/OrbiTUS
         self.settings_file = os.path.abspath(settings_file) if settings_file else settings_mod.settings_path()
         ws = settings_mod.resolve_workspace(workspace_root, self.settings_file)
@@ -137,7 +130,7 @@ class App:
             self.selftest.log(text)
 
     def _on_result(self, job, out):
-        return self.session.apply(job.kind, out, job.revision)
+        return json_part(self.session.apply(job.kind, out, job.revision))
 
     def job_summary(self):
         j = self.jobs.current or self.jobs.last
@@ -149,11 +142,18 @@ class App:
         if self._meta is None:
             self._meta = {"app": {"name": "OrbiTUS", "version": __version__},
                           **options.meta_lists(),
-                          "defaults": {"settings": dict(options.DEFAULT_SETTINGS), "symmetrize": True,
+                          "defaults": {"settings": None, "symmetrize": True,
                                        "tolerance": options.DEFAULT_TOLERANCE},
                           "examples": options.example_list(),
                           "example_groups": options.example_groups()}
         m = dict(self._meta)
+        # settings may be registered after the first call: not cached
+        m["defaults"] = dict(m["defaults"], settings=options.default_settings())
+        m["setting_keys"] = options.setting_keys()
+        m["setting_keys_by_kind"] = {k: options.setting_keys(k) for k in options.structure_kinds()}
+        m["defaults_by_kind"] = {k: options.default_settings(k) for k in options.structure_kinds()}
+        m["estimate_keys"] = {jk.kind: jk.estimate_key for jk in jobkinds.all_kinds()
+                              if jk.estimate_key and not jk.kind.startswith("_")}
         m["versions"] = self._versions
         m["workspace"] = self.session.workspace_root
         m["platform"] = sys.platform
@@ -167,21 +167,13 @@ class App:
 
     def settings_for(self, raw):
         try:
-            st = options.normalize_settings(raw)
+            st = options.normalize_settings(raw, self.session.structure_kind)
         except options.SettingsError as e:
             raise ApiError(400, e.code, e.message, e.detail)
         s = self.require_structure()
-        try:
-            options.check_electrons(s.symbols, st)
-        except options.SettingsError as e:
-            raise ApiError(400, e.code, e.message, e.detail)
-        from .engine.calc import _basis_has
-        missing = [el for el in sorted(set(s.symbols)) if not _basis_has(st["basis"], el)]
-        if missing:
-            raise ApiError(400, "bad_basis",
-                           f"基底「{st['basis']}」には元素 {', '.join(missing)} のデータがありません．別の基底を選んでください．")
-        if st["theory"] == "dft" and not options.xc_available(st["xc"]):
-            raise ApiError(400, "bad_xc", f"汎関数「{st['xc']}」はこのバージョンの PySCF では使えません．別の汎関数を選んでください．")
+        check = registry.get_settings_check(s.structure_kind)
+        if check is not None:
+            check(self, s.structure, st)
         return st
 
     # ------------------------------------------------------------ actions
@@ -196,6 +188,11 @@ class App:
             raise ApiError(400, "bad_tolerance", "許容誤差は数値で指定してください．")
         if not 0.0 < tolerance <= 1.0:
             raise ApiError(400, "bad_tolerance", "許容誤差は 0 より大きく 1 Å 以下にしてください．")
+        # other structure kinds (crystals) first; molecules below when no loader claims the request
+        for loader in registry.structure_loaders():
+            loaded = loader(self, body)
+            if loaded is not None:
+                return loaded
         overrides = {}
         if body.get("example"):
             path = options.example_path(str(body["example"]))
@@ -220,90 +217,39 @@ class App:
             raise ApiError(400, "too_large", f"原子が {len(symbols)} 個あります．このアプリで扱えるのは 500 個までです．")
         if body.get("example"):
             overrides = {"formula": options.example_formula(example_id, symbols),
-                         "spin": options.example_spin(example_id, symbols), "example": example_id}
+                         "spin": options.example_spin(example_id, symbols), "example": example_id,
+                         "charge": options.example_charge(example_id)}
         return self.session.load(symbols, coords, safe_name(name), symmetrize, tolerance, **overrides)
 
     def estimate(self, body):
+        """Answer of POST /api/estimate, from the estimator registered for the structure kind."""
         s = self.require_structure()
-        try:
-            st = options.normalize_settings(body.get("settings"))
-        except options.SettingsError as e:
-            return {"nao": None, "n_electrons": None, "ok": False, "message": e.message,
-                    "cost": None, "hint": ""}
-        nel = xyzio.n_electrons(s.symbols, st["charge"])
-        try:
-            self.settings_for(body.get("settings"))
-        except ApiError as e:
-            return {"nao": None, "n_electrons": nel, "ok": False, "message": e.message, "code": e.code,
-                    "cost": None, "hint": ""}
-        from .engine import calc
-        try:
-            mol = calc.build_mol(s.symbols, s.coords, st)
-        except calc.CalcError as e:
-            return {"nao": None, "n_electrons": nel, "ok": False, "message": e.message, "code": e.code,
-                    "cost": None, "hint": ""}
-        nao = int(mol.nao_nr())
-        sc = body.get("scan") or {}
-        try:
-            n_scan = max(3, min(101, int(sc.get("n_points", 21)))) if isinstance(sc, dict) else 21
-        except (TypeError, ValueError):
-            n_scan = 21
-        cost, hint, secs = options.cost_summary(nao, len(s.symbols), st, int(mol.nelectron), n_scan)
-        return {"nao": nao, "n_electrons": int(mol.nelectron), "ok": True, "message": "", "cost": cost,
-                "hint": hint, "seconds": {k: round(v, 1) for k, v in secs.items()},
-                "method_label": options.method_label(st), "theory_label": options.theory_label(st)}
+        fn = registry.get_estimator(s.structure_kind)
+        if fn is None:
+            return {"nao": None, "n_electrons": None, "ok": False, "code": "no_estimate",
+                    "message": "この構造では計算時間を見積もれません．", "cost": None, "hint": ""}
+        return fn(self, body)
 
     def start_job(self, body):
         kind = body.get("kind")
-        if kind not in ("scf", "optimize", "vibration", "modiagram", "scan"):
+        jk = jobkinds.get(kind)
+        if jk is None or kind.startswith("_"):    # "_sleep", "_crash": tests of the job manager only
             raise ApiError(400, "bad_kind", f"計算の種類「{kind}」はありません．")
         if self.jobs.busy():
             raise ApiError(409, "busy", "ほかの計算が実行中です．終わるのを待つか，中止してから実行してください．")
-        st = self.settings_for(body.get("settings"))
         s = self.session
+        if s.structure is not None and s.structure_kind not in jk.structure_kinds:
+            names = "，".join(jobkinds.STRUCTURE_KIND_NAMES.get(k, k) for k in jk.structure_kinds)
+            raise ApiError(400, "wrong_structure_kind", f"この計算は{names}でだけ使えます．")
+        st = self.settings_for(body.get("settings"))
         opts = body.get("options") or {}
-        n = len(s.symbols)
-        if kind in ("optimize", "vibration", "modiagram") and n == 1:
-            what = {"optimize": "構造緩和", "vibration": "振動解析", "modiagram": "分子軌道ダイアグラム"}[kind]
-            raise ApiError(400, "needs_molecule", f"原子 1 個では{what}はできません．SCF 計算を使ってください．")
-        if kind == "scan" and n != 2:
-            raise ApiError(400, "needs_diatomic",
-                           f"結合長の走査は原子 2 個の分子（H2，O2，CO など）だけでできます．この分子の原子は {n} 個です．")
-        if kind == "vibration" and options.is_correlated(st):
-            from .engine.calc import POSTHF_HESSIAN_MESSAGE
-            raise ApiError(400, "posthf_hessian", POSTHF_HESSIAN_MESSAGE)
-        if kind == "vibration" and options.resolve_method(st) == "rohf":
-            raise ApiError(400, "rohf_hessian",
-                           "制限開殻 (ROHF / ROKS) では振動解析（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．")
-        if kind == "modiagram" and st["method"] == "unrestricted":
-            raise ApiError(400, "needs_restricted",
-                           "分子軌道ダイアグラムは制限法（RHF / RKS，開殻は ROHF / ROKS）でしか描けません．計算方法を「自動」か「制限」にしてください．")
+        # refusals and options of the kind (may read self.session, e.g. stored arrays)
+        extras = jk.validate(self, s.structure, st, opts) if jk.validate is not None else None
         with s.lock:
             payload = {"symbols": list(s.symbols), "coords": s.coords.copy(), "settings": st, "sym": s.sym,
                        "tolerance": s.load_options["tolerance"], "symmetrize": s.load_options["symmetrize"]}
             revision = s.revision
-        if kind == "optimize":
-            try:
-                payload["max_steps"] = max(1, min(1000, int(opts.get("max_steps", 100))))
-            except (TypeError, ValueError):
-                raise ApiError(400, "bad_options", "最大ステップ数は整数で指定してください．")
-        if kind == "scan":
-            payload.update(self._scan_options(opts))
-        if kind == "modiagram":
-            payload["left"] = str(opts.get("left") or "")
-            payload["right"] = str(opts.get("right") or "")
-            from .engine import modiagram
-            if bool(payload["left"]) != bool(payload["right"]):
-                raise ApiError(400, "bad_fragment", "左右のフラグメントは両方とも指定するか，両方とも空にしてください．")
-            try:
-                if payload["left"]:
-                    modiagram.check_fragments(s.symbols, payload["left"], payload["right"])
-                elif modiagram.default_fragments(s.symbols) is None:
-                    raise modiagram.DiagramError(
-                        "bad_fragment",
-                        "フラグメントの分け方を自動では決められません．左右のフラグメントを化学式で指定してください（例: 左 CH3，右 OH）．")
-            except modiagram.DiagramError as e:
-                raise ApiError(400, e.code, e.message)
+        payload.update(extras or {})
         try:
             job = self.jobs.start(kind, payload, revision)
         except PreviousJobEnding:
@@ -314,132 +260,36 @@ class App:
         return job
 
     def export(self, body):
-        s = self.require_structure()
+        """Write a file into the results folder; returns its path (or the dict of a feature export)."""
+        self.require_structure()
         what = body.get("what")
-        folder = s.workspace_dir()
-        name = s.structure["name"]
-        if what == "structure_xyz":
-            path = os.path.join(folder, f"{name}-structure.xyz")
-            pg = s.structure["point_group"]["schoenflies"]
-            xyzio.write_xyz(path, s.symbols, s.coords,
-                            f"{s.structure['formula']} working geometry ({pg}, standard orientation) "
-                            f"from OrbiTUS, revision {s.revision} (Angstrom)")
-            return path
-        if what == "orbital_cube":
-            channel = str(body.get("channel") or "restricted")
-            index = self._int(body.get("index"), "index")
-            points = self._points(body.get("points", 80))
-            out = self._cube(channel, index, points)
-            text = out[0]
-            scf = s.results["scf"]
-            tag = ""
-            if scf.get("homo") and scf["homo"]["channel"] == channel and scf["homo"]["index"] == index:
-                tag = "_HOMO"
-            elif scf.get("lumo") and scf["lumo"]["channel"] == channel and scf["lumo"]["index"] == index:
-                tag = "_LUMO"
-            else:
-                lab = scf["orbitals"][channel][index - 1]["label"]
-                if lab:
-                    tag = "_" + safe_name(xyzio.ascii_text(lab))
-            prefix = "" if channel == "restricted" else f"{channel}_"
-            path = os.path.join(folder, f"MO_{prefix}{index:03d}{tag}.cube")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
-            return path
-        if what == "vibration_xyz":
-            vib = s.results["vibration"]
-            if not vib or vib.get("revision") != s.revision:
-                raise ApiError(404, "no_result", "振動解析の結果がありません．先に振動解析を実行してください．")
-            mode = self._int(body.get("mode"), "mode")
-            if not 0 <= mode < len(vib["modes"]):
-                raise ApiError(400, "bad_options", "振動モードの番号が範囲外です．")
-            frames = max(4, min(200, self._int(body.get("frames", 32), "frames")))
-            try:
-                amp = float(body.get("amplitude", 0.25))
-            except (TypeError, ValueError):
-                raise ApiError(400, "bad_options", "振幅は数値で指定してください．")
-            m = vib["modes"][mode]
-            d = np.asarray(m["displacements"], float)
-            freq = m["freq_cm"]
-            lines = []
-            for k in range(frames):
-                X = s.coords + amp * np.sin(2 * np.pi * k / frames) * d
-                lines.append(xyzio.xyz_text(s.symbols, X, f"{m['label']} {freq:.1f} cm-1 {m['irrep']} frame {k + 1}/{frames}"))
-            ftag = f"{abs(freq):.0f}{'i' if freq < 0 else ''}cm-1"
-            path = os.path.join(folder, f"VIB_{mode + 1:02d}_{ftag}.xyz")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("".join(lines))
-            return path
-        if what == "modiagram_html":
-            md = s.results["modiagram"]
-            if not md or md.get("revision") != s.revision:
-                raise ApiError(404, "no_result", "分子軌道ダイアグラムがありません．先に作成してください．")
-            path = os.path.join(folder, f"{name}-MO_diagram.html")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(md["html"])
-            return path
-        if what == "dos_csv":
-            from .engine import dos as dos_mod
-            data = self.dos(body.get("projection") or "lowdin")
-            try:
-                grid, cols = dos_mod.curves(data, body.get("sigma_ev"), body.get("points"), body.get("align"),
-                                            body.get("e_min"), body.get("e_max"), body.get("pair"))
-            except dos_mod.DosError as e:
-                raise ApiError(400, e.code, e.message)
-            path = os.path.join(folder, f"DOS_{name}.csv")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(dos_mod.csv_text(grid, cols))
-            return path
-        if what == "scan_csv":
-            if not s.results["scans"]:
-                raise ApiError(404, "no_result", "走査の結果がありません．先に結合長の走査を実行してください．")
-            path = os.path.join(folder, f"{name}-scan.csv")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(s.scan_csv())
-            return path
-        if what == "figure_png":
-            import re
-            fig = body.get("name")
-            if not isinstance(fig, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", fig):
-                raise ApiError(400, "bad_options", "図の名前は英数字，-，_ の 40 文字以内にしてください．")
-            png = _decode_png(body.get("data"))
-            path = os.path.join(folder, f"{name}-{fig}.png")
-            with open(path, "wb") as f:
-                f.write(png)
-            return path
-        if what == "results_json":
-            path = os.path.join(folder, f"{name}-results.json")
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(s.results_json())
-            return path
-        raise ApiError(400, "bad_export", f"書き出しの種類「{what}」はありません．")
+        self.session.workspace_dir()
+        fn = registry.get_export(what)
+        if fn is None:
+            raise ApiError(400, "bad_export", f"書き出しの種類「{what}」はありません．")
+        return fn(self, body)
 
     @staticmethod
     def _scan_options(opts):
-        try:
-            r_min = float(opts.get("r_min", 0.5))
-            r_max = float(opts.get("r_max", 2.5))
-            n_raw = opts.get("n_points", 21)
-            n_points = int(n_raw)
-            if isinstance(n_raw, float) and n_raw != n_points:
-                raise ValueError
-        except (TypeError, ValueError):
-            raise ApiError(400, "bad_options", "r_min，r_max は数値，n_points は整数で指定してください．")
-        if not (np.isfinite(r_min) and np.isfinite(r_max) and 0.2 <= r_min < r_max <= 10.0):
-            raise ApiError(400, "bad_options", "結合長の範囲は 0.2 Å ≦ 最小 < 最大 ≦ 10 Å にしてください．")
-        if not 3 <= n_points <= 101:
-            raise ApiError(400, "bad_options", "点の数は 3 から 101 の間にしてください．")
-        return {"r_min": r_min, "r_max": r_max, "n_points": n_points}
+        from .features.core import scan_options
+        return scan_options(opts)
+
+    def require_molecule(self):
+        """The molecular routes (orbital cubes, DOS) refuse other structure kinds."""
+        s = self.require_structure()
+        if s.structure_kind != "molecule":
+            raise ApiError(400, "wrong_structure_kind", "この機能は分子でだけ使えます．")
+        return s
 
     def dos(self, projection):
         from .engine import dos as dos_mod
-        s = self.require_structure()
+        s = self.require_molecule()
         try:
             out = s.dos(projection)
         except dos_mod.DosError as e:
             raise ApiError(400, e.code, e.message)
         if out is None:
-            raise ApiError(404, "no_result", "この構造の SCF の結果がありません．先に SCF 計算を実行してください．")
+            raise ApiError(404, "no_result", "この構造の SCF の結果がありません．先に ① エネルギー準位を計算してください．")
         return out
 
     def clear_scans(self, body):
@@ -467,7 +317,7 @@ class App:
         return p
 
     def _cube(self, channel, index, points):
-        s = self.require_structure()
+        s = self.require_molecule()
         try:
             out = s.cube(channel, index, points)
         except KeyError:
@@ -475,7 +325,7 @@ class App:
         except IndexError:
             raise ApiError(400, "bad_options", f"軌道番号 {index} は範囲外です．")
         if out is None:
-            raise ApiError(404, "no_result", "この構造の SCF の結果がありません．先に SCF 計算を実行してください．")
+            raise ApiError(404, "no_result", "この構造の SCF の結果がありません．先に ① エネルギー準位を計算してください．")
         return out
 
     # ----------------------------------------------------------- settings
@@ -701,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and parts == ["meta"]:
             return self._json(app.meta())
         if method == "GET" and parts == ["state"]:
-            return self._json(app.session.state(app.job_summary()))
+            return self._json(json_part(app.session.state(app.job_summary())))
         if method == "POST" and parts == ["structure"]:
             return self._json(app.load_structure(self._body()))
         if method == "POST" and parts == ["estimate"]:
@@ -738,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["scans", "clear"]:
             return self._json(app.clear_scans(self._body()))
         if method == "POST" and parts == ["export"]:
-            return self._json({"path": app.export(self._body())})
+            out = app.export(self._body())
+            return self._json(out if isinstance(out, dict) else {"path": out})
         if method == "GET" and parts == ["settings"]:
             return self._json(app.settings_info())
         if method == "POST" and parts == ["settings", "workspace"]:
@@ -766,6 +617,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "no_example", f"例題「{parts[1]}」はありません．")
             with open(p, "rb") as f:
                 return self._send(200, f.read(), "text/plain; charset=utf-8")
+        fn = registry.get_route(method, path)
+        if fn is not None:
+            arg = {k: v[0] for k, v in query.items()} if method == "GET" else self._body()
+            status, obj = fn(app, arg)
+            if isinstance(obj, tuple):
+                data, ctype = obj
+                return self._send(status, data, ctype)
+            return self._json(obj, status)
         raise ApiError(404, "not_found", "その API はありません．")
 
     def _static(self, path):

@@ -164,3 +164,22 @@ def garbage(payload, emit):
     jobs._worker_conn.send_bytes(b"this is not a pickle")
     time.sleep(20)
     return {"never": 1}
+
+
+# ---- 0.3.0: a registered job kind whose first worker dies (tests/test_safe_mode_new_kinds.py)
+
+def _die_unless_safe_then(kind, payload, emit):
+    """Dies in normal mode; in safe mode calls the runner that the kind really has."""
+    if os.environ.get("ORBITUS_SAFE_MODE") != "1":
+        os.write(2, (MARKER + "\n").encode())
+        os._exit(3)
+    from orbitus import jobkinds
+    return jobkinds.resolve_runner(jobkinds.get(kind).runner)(payload, emit)
+
+
+def orbpath_dies_once(payload, emit):
+    return _die_unless_safe_then("orbpath", payload, emit)
+
+
+def crystal_scf_dies_once(payload, emit):
+    return _die_unless_safe_then("crystal_scf", payload, emit)

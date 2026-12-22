@@ -31,12 +31,15 @@ files only at interpreter exit (lib.NamedTemporaryFile forces delete=False there
   mode stays on for the rest of the app session; if it dies too, the job ends with
   ``worker_died`` and the reports of both attempts.
 - A new job waits until the previous worker process has really ended.
+
+0.3.0: what a job kind runs comes from the registry (``jobkinds.py``, filled by
+``features.load_all()``). The parent passes the kind's ``"package.module:function"`` to the
+worker, so every registered kind, old or new, goes through the machinery above.
 """
 
 from __future__ import annotations
 
 import faulthandler
-import importlib
 import itertools
 import multiprocessing as mp
 import multiprocessing.connection as mp_connection
@@ -50,7 +53,7 @@ import threading
 import time
 import traceback
 
-from . import THREAD_VARS, __version__, sysinfo
+from . import THREAD_VARS, __version__, jobkinds, sysinfo
 
 _CTX = mp.get_context("spawn")
 
@@ -350,9 +353,8 @@ def _apply_worker_env(safe):
 
 
 def _resolve_runner(spec):
-    """"package.module:function" -> the function (test hook; never set by the server)."""
-    mod, _, fn = str(spec).partition(":")
-    return getattr(importlib.import_module(mod), fn)
+    """"package.module:function" -> the function (a registered kind's runner, or the tests' own)."""
+    return jobkinds.resolve_runner(str(spec))
 
 
 def _send(conn, msg):
@@ -366,9 +368,13 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
     ``payload_bytes``: the pickled payload (unpickled here after the environment is
     set). ``conn``: the writing end of a one-way pipe. ``options`` (0.2.4):
     ``safe_mode`` (1 thread per BLAS / OpenMP runtime, lower max_memory), ``capture``
-    (file for fd 1 / 2 and faulthandler), ``attempt``, ``runner`` ("module:function"
-    called as f(payload, emit); used by the tests to inject a job, the server never
-    sets it)."""
+    (file for fd 1 / 2 and faulthandler), ``attempt``, ``kind_runner`` (0.3.0: the
+    "module:function" of the job kind, looked up in the registry by the parent; without it
+    the kind is looked up here after ``features.load_all()``), ``runner`` (the same form;
+    used by the tests to inject a job instead of the kind's code, the server never sets it).
+
+    The feature modules and the runner's module are imported here, after the environment is
+    set, so registrations made at import (settings, mean-field hooks) apply in the worker."""
     global _worker_conn
     _worker_conn = conn
     options = options or {}
@@ -415,7 +421,6 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
             out = _resolve_runner(options["runner"])(payload, emit)
             _send(conn, ("result", out))
             return
-        from .engine import calc, modiagram, symmetry
         if sys.platform == "win32" and _capture_path and not options.get("safe_mode"):
             # PySCF's DLLs load with pyscf.scf (libcvhf through scf._vhf); handle any C
             # runtime instance that appeared since the start of the capture. An import
@@ -425,48 +430,15 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
             except BaseException as exc:  # noqa: BLE001
                 _note_to_capture(f"PySCF preload failed: {type(exc).__name__}: {exc}")
             _note_to_capture(_capture_crt_streams("after loading PySCF"))
-        symbols = payload["symbols"]
-        coords = payload["coords"]
-        settings = payload["settings"]
-        sym = payload.get("sym") or {}
-        if kind == "scf":
-            res, arrays, _, _ = calc.single_point(symbols, coords, settings, sym, emit)
-            out = {"scf": res, "arrays": arrays}
-        elif kind == "vibration":
-            res, arrays, vib = calc.vibration(symbols, coords, settings, sym, emit)
-            out = {"scf": res, "arrays": arrays, "vibration": vib}
-        elif kind == "optimize":
-            opt = calc.optimize(symbols, coords, settings, sym, payload["tolerance"], payload["symmetrize"],
-                                payload.get("max_steps", 100), emit)
-            emit("stage", text="緩和した構造の点群を判定し，標準の向きにそろえています…")
-            working, pg, sym2 = symmetry.analyze(symbols, opt["final_coords"], payload["tolerance"],
-                                                 payload["symmetrize"])
-            emit("log", text=f"final structure: point group {pg['schoenflies']}, symmetrisation shift {pg['max_shift']:.2e} A")
-            res, arrays, _, _ = calc.single_point(symbols, working, settings, sym2, emit)
-            out = {"opt": opt, "final": {"coords": working, "point_group": pg, "sym": sym2},
-                   "scf": res, "arrays": arrays}
-            opt.pop("final_coords", None)
-        elif kind == "modiagram":
-            emit("stage", text="CrystOD で分子軌道ダイアグラムを作成中（SCF を 3 回計算します）…")
-            md = modiagram.run(symbols, coords, settings, payload.get("tolerance", 0.1),
-                               payload.get("left", ""), payload.get("right", ""))
-            out = {"modiagram": md}
-        elif kind == "scan":
-            sc = calc.scan(symbols, coords, settings, payload["r_min"], payload["r_max"], payload["n_points"], emit)
-            out = {"scan": sc}
-        elif kind == "_sleep":  # used by the tests: a slow, cancellable job
-            if payload.get("scratch") and os.environ.get("PYSCF_TMPDIR"):
-                with open(os.path.join(os.environ["PYSCF_TMPDIR"], "scratch.bin"), "wb") as f:
-                    f.write(b"\0" * 1024)
-            for i in range(int(payload.get("seconds", 30) * 10)):
-                time.sleep(0.1)
-                if i % 10 == 0:
-                    emit("progress", fraction=i / (payload.get("seconds", 30) * 10), text="sleeping")
-            out = {}
-        elif kind == "_crash":  # used by the tests: a worker that dies
-            os._exit(3)
-        else:
+        from . import features
+        features.load_all()
+        runner = options.get("kind_runner")
+        if runner is None:
+            jk = jobkinds.get(kind)
+            runner = jk.runner if jk is not None else None
+        if runner is None:
             raise ValueError(f"unknown job kind {kind}")
+        out = _resolve_runner(runner)(payload, emit)
         _send(conn, ("result", out))
     except BaseException as exc:  # noqa: BLE001
         code = getattr(exc, "code", None)
@@ -693,7 +665,9 @@ class JobManager:
         capture = os.path.join(job.tmpdir, f"worker-output-{number}.txt") if job.tmpdir else None
         mem = sysinfo.memory_snapshot()
         reader, writer = _CTX.Pipe(duplex=False)
-        opts = {"safe_mode": bool(safe), "capture": capture, "attempt": number, "runner": job.runner}
+        jk = jobkinds.get(job.kind)
+        opts = {"safe_mode": bool(safe), "capture": capture, "attempt": number, "runner": job.runner,
+                "kind_runner": jk.runner if jk is not None else None}
         proc = _CTX.Process(target=_worker_main, args=(job.kind, job.payload_bytes, writer, job.tmpdir, opts),
                             daemon=True, name=f"orbitus-{job.id}-{job.kind}-{number}")
         try:

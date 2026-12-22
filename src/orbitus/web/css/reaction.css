@@ -1,0 +1,40 @@
+/* Stage SC: coordinate picker, scans of polyatomic molecules, transition state, IRC. */
+
+/* ---- coordinate picker (web/js/coordpicker.js, shared) ---- */
+.coordpicker { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.coordpicker .cp-types { max-width: 360px; }
+.coordpicker .cp-atoms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.coordpicker .cp-atoms select { width: auto; flex: 0 0 auto; min-width: 76px; height: 30px; }
+.coordpicker .cp-dash { color: var(--muted); }
+.coordpicker .cp-value { font-size: 14px; color: var(--ink-2); min-height: 20px; }
+.coordpicker .cp-error { font-size: 13.5px; font-weight: 600; color: var(--danger); }
+.coordpicker .cp-hint { font-size: 12.5px; }
+
+/* ---- scan dialog ---- */
+.rx-mode { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
+.rx-mode label { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+.rx-mode label input { margin-top: 3px; accent-color: var(--accent); }
+.rx-mode .sub { display: block; font-size: 12.5px; }
+.rx-section { font-size: 13px; font-weight: 700; color: var(--accent-dark); margin: 10px 0 4px; }
+
+/* ---- scan tab additions ---- */
+.rx-scan-extra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.rx-scan-extra .sub { font-size: 13px; }
+
+/* ---- transition state card (tab 構造) and IRC tab ---- */
+.rx-card h3 { display: flex; align-items: center; gap: 8px; }
+.rx-verdict { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12.5px; font-weight: 700; }
+.rx-verdict.ts { background: var(--accent-soft); color: var(--accent-dark); }
+.rx-verdict.minimum { background: var(--warn-soft); color: var(--warn); }
+.rx-verdict.higher_order { background: var(--danger-soft); color: var(--danger); }
+.rx-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rx-steps { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.irc-box { height: 300px; min-height: 220px; }
+.irc-box-small { height: 170px; min-height: 140px; }
+.irc-player { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.irc-player input[type="range"] { flex: 1 1 auto; accent-color: var(--accent); }
+.irc-player .num { min-width: 120px; font-size: 13px; text-align: right; }
+.irc-content { display: flex; flex-direction: column; gap: 6px; }
+.irc-ends { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.irc-ends .card { margin: 0; }
+.irc-ends .sub { font-size: 12.5px; }

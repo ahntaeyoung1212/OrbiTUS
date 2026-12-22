@@ -22,7 +22,7 @@ const ja = {
     '理論と基底関数を選んで，分子軌道のエネルギー準位と波動関数を計算します．',
     '構造緩和，振動解析，分子軌道ダイアグラムで分子の性質を調べます．',
   ],
-  dropHere: 'ここにファイルをドロップ (.xyz / .sdf / .mol)',
+  dropHere: 'ここにファイルをドロップ (.xyz / .sdf / .mol / .cif / POSCAR・CONTCAR)',
   dropOverlay: 'ファイルを離すと読み込みます',
   orChooseSample: 'またはサンプル分子を選ぶ:',
   samplesAll: 'すべてのサンプル分子 ({n} 種類) を見る',
@@ -68,6 +68,7 @@ const ja = {
 
   // actions
   actionsTitle: '計算',
+  advancedActionsTitle: '発展',
   actScf: 'エネルギー準位を計算',
   actScfDesc: '分子軌道とそのエネルギーを求めます．',
   actOpt: '構造緩和',
@@ -118,7 +119,7 @@ const ja = {
   axes: '座標軸',
   resetView: '視点リセット',
   clearMeasure: '測定を消去',
-  measureHint: '原子を 2 つクリックで結合長，3 つで結合角を表示．',
+  measureHint: '原子を 2 つクリックで結合長，3 つで結合角，4 つで二面角を表示．',
   isoValue: '等値面の値',
   opacity: '不透明度',
   gridPoints: '表示の細かさ',
@@ -275,6 +276,7 @@ const ja = {
   ramanActive: 'Raman 活性',
   ramanInactive: 'Raman 不活性',
   vibTable: '基準振動の一覧',
+  vibHidden: 'ラベルを表示していない準位が {n} 個あります．「基準振動の一覧」ですべての振動を見られます．',
   selectedMode: '選択中: {label}',
 
   // structure tab

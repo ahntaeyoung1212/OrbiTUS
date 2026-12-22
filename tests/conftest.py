@@ -1,8 +1,16 @@
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
+
+# Same cap as the app (orbitus/__init__.py), but set before numpy is loaded: this file
+# imports numpy first, so without it the test process runs OpenBLAS with one spinning
+# thread per core (measured 2026-12-12: 1500 % CPU per pytest process, several suites
+# at once stalled the machine). A value already in the environment wins.
+if sys.platform == "darwin":
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 import numpy as np
 import pytest

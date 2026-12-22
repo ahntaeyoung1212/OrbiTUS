@@ -54,7 +54,23 @@ async function request(method, path, body, opts) {
   }
 }
 
+/** '/api/x' or 'x' (= '/api/x') plus a query string from params (undefined / null values left out). */
+export function apiUrl(path, params) {
+  let url = String(path || '');
+  if (url[0] !== '/') url = `/api/${url}`;
+  const q = [];
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v === undefined || v === null) continue;
+    q.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  }
+  return q.length ? `${url}${url.indexOf('?') >= 0 ? '&' : '?'}${q.join('&')}` : url;
+}
+
 export const api = {
+  // generic calls for feature routes (same token, errors and connection hooks as below);
+  // opts.text: the answer as text (e.g. a cube file) instead of JSON
+  get: (path, params, opts) => request('GET', apiUrl(path, params), undefined, opts),
+  post: (path, body, opts) => request('POST', apiUrl(path), body === undefined ? {} : body, opts),
   meta: () => request('GET', '/api/meta'),
   state: () => request('GET', '/api/state'),
   postStructure: (body) => request('POST', '/api/structure', body),

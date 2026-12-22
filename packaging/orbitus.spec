@@ -99,6 +99,12 @@ datas += collect_data_files("phonopy", excludes=DATA_EXCLUDES)
 datas += collect_data_files("spgrep", excludes=DATA_EXCLUDES)
 binaries += collect_dynamic_libs("spglib")
 
+# --- crystals (stage SF, 0.3): seekpath (band paths; imported lazily inside the worker),
+#     pyscf.pbc (in the pyscf submodules above; GTH basis / pseudopotential files are
+#     pyscf data files), the bundled samples in orbitus/data/crystals (with orbitus/data).
+datas += collect_data_files("seekpath", excludes=DATA_EXCLUDES)
+hiddenimports += collect_submodules("seekpath")
+
 # --- distribution metadata: server._versions() calls importlib.metadata.version()
 for dist in ("pyscf", "CrystOD", "geometric", "numpy", "scipy", "pywebview"):
     datas += copy_metadata(dist)

@@ -1,28 +1,22 @@
 // SVG vibrational-level diagram and harmonic-potential panel.
-import { S } from './strings.js';
+import { S, t } from './strings.js';
 import { fmt, esc, labelSvg } from './format.js';
 import { niceTicks } from './plot.js';
-import { spreadLabels, thinLabels } from './leveldiagram.js';
+import { vibLayout, minFigureHeight, modeName, freqText, NOTE_LINE } from './viblayout.js';
 
-const GAP = 22;
-
-function badge(x, y, text, state) {
-  // state: true (filled), false (hollow), null/undefined (hidden)
-  if (state === null || state === undefined) return { svg: '', w: 0 };
-  const w = text.length * 6.4 + 12;
-  const cls = state ? 'badge badge-on' : 'badge badge-off';
-  return {
-    svg: `<g class="${cls}"><rect x="${x}" y="${y - 11}" width="${w}" height="16" rx="8"/>` +
-      `<text x="${x + w / 2}" y="${y + 1}" text-anchor="middle">${esc(text)}</text></g>`,
-    w: w + 4,
-  };
+let measureCtx = null;
+/** Text width (px) in the font of the page. */
+function measure(text, px, bold) {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  measureCtx.font = `${bold ? '700 ' : ''}${px}px ${window.getComputedStyle(document.body).fontFamily || 'sans-serif'}`;
+  return measureCtx.measureText(text).width;
 }
 
-/** 'ν7, ν8, ν9' -> 'ν7–ν9' for consecutive modes. */
-function compactLabel(lv) {
-  const m = lv.modes || [];
-  if (m.length > 2 && m[m.length - 1] - m[0] === m.length - 1) return `ν${m[0] + 1}–ν${m[m.length - 1] + 1}`;
-  return lv.label;
+function badge(x, y, w, text, state) {
+  // state: true (filled), false (hollow), null/undefined (hidden)
+  if (state === null || state === undefined) return '';
+  return `<g class="${state ? 'badge badge-on' : 'badge badge-off'}"><rect x="${x}" y="${y - 11}" width="${w}" height="16" rx="8"/>` +
+    `<text x="${x + w / 2}" y="${y + 1}" text-anchor="middle">${esc(text)}</text></g>`;
 }
 
 export class VibDiagram {
@@ -46,6 +40,8 @@ export class VibDiagram {
   setData(vib, stale) {
     this.vib = vib;
     this.stale = !!stale;
+    // a low window scrolls instead of squeezing the figure; + 2: the border of the box
+    this.box.style.minHeight = `${minFigureHeight((vib && vib.levels) || []) + 2}px`;
     this.render();
   }
 
@@ -65,15 +61,9 @@ export class VibDiagram {
     this.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     this.svg.setAttribute('width', W);
     this.svg.setAttribute('height', H);
-    const levels = vib.levels || [];
-    const real = levels.filter((l) => !l.imaginary);
-    const imag = levels.filter((l) => l.imaginary);
-    const axisW = 74;
-    const top = 16;
-    const bandH = imag.length ? 30 + 22 * imag.length : 0;
-    const bottom = 14 + (bandH ? bandH + 14 : 0);
-    const ph = H - top - bottom;
-    const fmax = Math.max(100, ...real.map((l) => l.freq_cm)) * 1.08;
+    const g = vibLayout({ levels: vib.levels || [], W, H, sel: this.sel, measure });
+    const { col, top, ph, fmax } = g;
+    const { axisW, barsX, barsW } = col;
     const Y = (f) => top + (1 - f / fmax) * ph;
     let s = '';
     // axis
@@ -86,35 +76,27 @@ export class VibDiagram {
       s += `<text x="${axisW - 8}" y="${y + 4.5}" text-anchor="end" class="tick">${v}</text>`;
     }
     s += `<text transform="translate(16 ${top + ph / 2}) rotate(-90)" text-anchor="middle" class="axis-title">${esc(S.wavenumberAxis)}</text>`;
-    const barsX = axisW + 18;
-    const barsW = Math.min(92, W * 0.22);
-    const labX = barsX + barsW + 12;
     s += `<g class="${this.stale ? 'lvl-stale' : ''}">`;
-    const items = [];
-    for (const lv of real) {
-      const y = Y(lv.freq_cm);
-      s += this.bars(lv, barsX, barsW, y, false);
-      const isSel = this.sel !== null && lv.modes.indexOf(this.sel) >= 0;
-      items.push({ y, lv, prio: isSel ? 1 : 0, sel: isSel });
-    }
-    const cap = Math.max(1, Math.floor(ph / GAP));
-    const shown = thinLabels(items, cap);
-    spreadLabels(shown, GAP, top + 6, top + ph - 4);
-    for (const it of shown) {
-      s += this.label(it.lv, labX, it.y, it.ly, barsX + barsW, it.sel, W);
-    }
+    for (const b of g.bars) s += this.bars(b.lv, barsX, barsW, b.y, false);
+    for (const it of g.rows) s += this.label(it, col, W);
     // imaginary band
-    if (imag.length) {
-      const y0 = top + ph + 16;
-      s += `<rect x="${axisW}" y="${y0}" width="${W - axisW - 4}" height="${bandH}" rx="6" class="imag-band"/>`;
-      s += `<text x="${axisW + 10}" y="${y0 + 17}" class="imag-title">${esc(S.imaginary)}</text>`;
-      imag.forEach((lv, k) => {
-        const y = y0 + 34 + k * 22;
-        s += this.bars(lv, barsX, barsW, y, true);
-        s += this.label(lv, labX, y, y, barsX + barsW, this.sel !== null && lv.modes.indexOf(this.sel) >= 0, W);
-      });
+    if (g.imagRows.length) {
+      s += `<rect x="${axisW}" y="${g.bandY}" width="${W - axisW - 4}" height="${g.bandH}" rx="6" class="imag-band"/>`;
+      s += `<text x="${axisW + 10}" y="${g.bandY + 17}" class="imag-title">${esc(S.imaginary)}</text>`;
+      for (const it of g.imagRows) {
+        s += this.bars(it.lv, barsX, barsW, it.y, true);
+        s += this.label(it, col, W);
+      }
     }
     s += `</g>`;
+    if (g.hidden) {
+      // part of the SVG, so that the saved image says it too; one sentence per line
+      const note = t('vibHidden', { n: g.hidden });
+      const k = note.indexOf('．') + 1;
+      [note.slice(0, k), note.slice(k)].forEach((x, i) => {
+        s += `<text x="10" y="${g.noteY + i * NOTE_LINE}" class="vib-note">${esc(x)}</text>`;
+      });
+    }
     this.svg.innerHTML = s;
   }
 
@@ -135,25 +117,23 @@ export class VibDiagram {
     return s;
   }
 
-  label(lv, x, y, ly, barEnd, sel, W) {
+  /** One row: name | irrep | wavenumber (right aligned) | IR | Raman, at the columns of vibColumns. */
+  label({ lv, y, ly, sel }, col, W) {
+    const x = col.nameX;
+    const fs = ` style="font-size:${col.font}px"`;
+    const fsE = ` style="font-size:${Math.min(col.font, 12.5)}px"`;
     let s = '';
-    if (Math.abs(ly - y) > 1.5) s += `<path d="M${barEnd + 3},${y} L${x - 8},${y} L${x - 2},${ly}" class="leader"/>`;
-    const freq = lv.imaginary ? `${fmt(Math.abs(lv.freq_cm), 1)}i` : fmt(lv.freq_cm, 1);
+    if (Math.abs(ly - y) > 1.5) s += `<path d="M${col.barsX + col.barsW + 3},${y} L${x - 8},${y} L${x - 2},${ly}" class="leader"/>`;
     s += `<g class="vlab${sel ? ' lab-sel' : ''}" data-mode="${lv.modes[0]}">`;
     s += `<rect x="${x - 4}" y="${ly - 11}" width="${Math.max(10, W - x - 2)}" height="20" class="hit-lab"/>`;
-    // columns: name | irrep | frequency (right aligned) | IR | Raman
-    s += `<text x="${x}" y="${ly + 5}" class="lab">${esc(compactLabel(lv))}</text>`;
-    if (lv.irrep) s += `<text x="${x + 54}" y="${ly + 5}" class="lab lab-irrep">${labelSvg(lv.irrep, 15)}</text>`;
-    s += `<text x="${x + 146}" y="${ly + 5}" text-anchor="end" class="lab-e">${esc(freq)}</text>`;
-    let bx = x + 152;
-    const b1 = badge(bx, ly, 'IR', lv.ir_active);
-    s += b1.svg;
-    bx += b1.w || 0;
-    s += badge(bx, ly, 'Raman', lv.raman_active).svg;
+    s += `<text x="${x}" y="${ly + 5}" class="lab"${fs}>${esc(modeName(lv, col.short))}</text>`;
+    if (lv.irrep) s += `<text x="${col.irrepX}" y="${ly + 5}" class="lab lab-irrep"${fs}>${labelSvg(lv.irrep, col.font)}</text>`;
+    s += `<text x="${col.freqR}" y="${ly + 5}" text-anchor="end" class="lab-e"${fsE}>${esc(freqText(lv, col.dec))}</text>`;
+    s += badge(col.irX, ly, col.irW, 'IR', lv.ir_active);
+    s += badge(col.ramanX, ly, col.ramanW, col.raman, lv.raman_active);
     s += `</g>`;
     return s;
   }
-
 }
 
 /** Harmonic potential with levels E_n = (n + 1/2) hν̃, n = 0..3. Returns SVG markup. */
@@ -164,8 +144,11 @@ export function harmonicSvg(mode, width) {
   const hv = mode.energy_ev;
   let s = `<svg class="harm-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}">`;
   if (mode.imaginary) {
-    s += `<text x="12" y="30" class="harm-note">${esc(S.imagPotential)}</text></svg>`;
-    return s;
+    // one line, or two (broken after the first 「，」) when the panel is too narrow
+    const k = measure(S.imagPotential, 12.5, false) + 12 > W - 4 ? S.imagPotential.indexOf('，') + 1 : 0;
+    const lines = k ? [S.imagPotential.slice(0, k), S.imagPotential.slice(k)] : [S.imagPotential];
+    lines.forEach((x, i) => { s += `<text x="12" y="${30 + 18 * i}" class="harm-note">${esc(x)}</text>`; });
+    return s + '</svg>';
   }
   const plotW = Math.min(W * 0.48, 200);
   const cx = 18 + plotW / 2;
@@ -181,17 +164,21 @@ export function harmonicSvg(mode, width) {
   }
   s += `<line x1="${cx - plotW / 2 - 4}" x2="${cx + plotW / 2 + 4}" y1="${base}" y2="${base}" class="axis-line"/>`;
   s += `<path d="${d}" class="harm-curve"/>`;
+  const labX = cx + plotW / 2 + 14;
+  // 「零点エネルギー ½hν̃」 stands behind the n = 0 value, or on the next line when the panel is too narrow
+  const zpeBelow = labX + measure(`n = 0${fmt(0.5 * hv, 4)} eV`, 13.5, false) + 18 + measure(S.zpeShort, 12.5, false) > W - 4;
   for (let n = 0; n <= 3; n++) {
     const E = (n + 0.5) * hv;
     const half = Math.sqrt(E / Emax) * (plotW / 2);
     const y = Y(E);
     s += `<line x1="${cx - half}" x2="${cx + half}" y1="${y}" y2="${y}" class="harm-level${n === 0 ? ' harm-zpe' : ''}"/>`;
-    s += `<text x="${cx + plotW / 2 + 14}" y="${y + 5}" class="harm-lab">n = ${n}<tspan dx="10" class="num">${esc(fmt(E, 4))} eV</tspan>${n === 0 ? `<tspan dx="8" class="harm-zpe-text">${esc(S.zpeShort)}</tspan>` : ''}</text>`;
+    s += `<text x="${labX}" y="${y + 5}" class="harm-lab">n = ${n}<tspan dx="10" class="num">${esc(fmt(E, 4))} eV</tspan>${n === 0 && !zpeBelow ? `<tspan dx="8" class="harm-zpe-text">${esc(S.zpeShort)}</tspan>` : ''}</text>`;
+    if (n === 0 && zpeBelow) s += `<text x="${labX}" y="${y + 20}" class="harm-zpe-text">${esc(S.zpeShort)}</text>`;
   }
   // zero-point bracket
   const y0 = Y(0.5 * hv);
   s += `<line x1="${cx}" x2="${cx}" y1="${base}" y2="${y0 + 2}" class="harm-zpe-arrow"/>`;
-  s += `<text x="${cx + plotW / 2 + 14}" y="${H - 6}" class="harm-note">hν̃ = ${esc(fmt(hv, 4))} eV</text>`;
+  s += `<text x="${labX}" y="${H - 6}" class="harm-note">hν̃ = ${esc(fmt(hv, 4))} eV</text>`;
   s += '</svg>';
   return s;
 }

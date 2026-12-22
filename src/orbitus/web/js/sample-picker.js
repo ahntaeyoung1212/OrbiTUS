@@ -12,6 +12,20 @@ let empty = null;
 let onPick = null;
 let entries = [];   // { ex, btn, text }
 let sections = [];  // { sec, count, items }
+const extraGroups = []; // { group: {id, label}, examples: [...] } added by features
+
+/** A feature adds its own group of samples (e.g. 「結晶」), placed after the groups of
+ * meta.example_groups.  examples: [{id, label, formula, formula_html, name_en}]; picking one
+ * calls the same loadExample(id).  The picker is rebuilt if it exists already. */
+export function addExampleGroup(group, examples) {
+  if (!group || !group.id || extraGroups.some((g) => g.group.id === group.id)) return;
+  extraGroups.push({ group, examples: (examples || []).map((ex) => Object.assign({}, ex, { group: group.id })) });
+  if (list && panel) {
+    panel.textContent = '';
+    list = null;
+    build();
+  }
+}
 
 /** Search key: NFKC (full-width letters and digits become ASCII), lower case, hiragana as katakana. */
 export function normalizeQuery(s) {
@@ -36,8 +50,8 @@ export function filterExamples(examples, query) {
 }
 
 function build() {
-  const examples = (state.meta && state.meta.examples) || [];
-  const groups = (state.meta && state.meta.example_groups) || [];
+  const examples = ((state.meta && state.meta.examples) || []).concat(...extraGroups.map((g) => g.examples));
+  const groups = ((state.meta && state.meta.example_groups) || []).concat(extraGroups.map((g) => g.group));
   input = h('input', {
     type: 'search', id: 'sample-search', class: 'sp-search', spellcheck: 'false', autocomplete: 'off',
     placeholder: S.samplesSearchPlaceholder, 'aria-label': S.samplesSearchLabel,

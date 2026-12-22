@@ -5,10 +5,12 @@ import { state, on, staleReason } from './store.js';
 import { selectOrbital } from './actions.js';
 import { LevelDiagram } from './leveldiagram.js';
 import { saveSvgFigure } from './figure.js';
+import { settingSummaries } from './registry.js';
 
 let el = {};
 let diagram = null;
 let tableFor = null;
+let picker = null; // opt-in multi-selection on the diagram (setLevelPicker), null = normal mode
 
 export function initLevels() {
   const page = document.getElementById('page-levels');
@@ -25,7 +27,7 @@ export function initLevels() {
   bAll.addEventListener('click', () => diagram.setAll());
   bVal.addEventListener('click', () => diagram.setValence());
   const bFig = h('button', { class: 'btn btn-small btn-fig', type: 'button', text: S.saveFigure });
-  bFig.addEventListener('click', () => saveSvgFigure(diagram.svg, 'levels', { drop: '.hit' }));
+  bFig.addEventListener('click', () => saveSvgFigure(diagram.svg, 'levels', { drop: '.hit, .hit-eye, .pick-eye' }));
   const tools = h('div', { class: 'diag-tools' }, bVal, bAll, h('span', { class: 'hint', text: S.levelsHint }), bFig);
   const box = h('div', { class: 'diagram-box' });
   const tbody = h('tbody');
@@ -36,11 +38,12 @@ export function initLevels() {
     if (tr) selectOrbital({ channel: tr.getAttribute('data-ch'), index: Number(tr.getAttribute('data-idx')) });
   });
   const det = h('details', { class: 'tbl' }, h('summary', { text: S.orbitalTable }), h('div', { class: 'tbl-scroll' }, table));
+  const pickSlot = h('div', { class: 'pick-slot', hidden: true });
   const content = h('div', { style: 'display:flex;flex-direction:column;flex:1 1 auto;min-height:0' },
-    summary, corrNote, convBanner, ccBanner, banner, noteBanner, tools, box, det);
+    summary, corrNote, convBanner, ccBanner, banner, noteBanner, pickSlot, tools, box, det);
   page.append(empty, content);
   diagram = new LevelDiagram(box, { onSelect: (sel) => selectOrbital(sel) });
-  el = { empty, content, summary, banner, convBanner, ccBanner, corrNote, noteBanner, tbody, thead, det };
+  el = { empty, content, summary, banner, convBanner, ccBanner, corrNote, noteBanner, tbody, thead, det, pickSlot };
   det.addEventListener('toggle', () => render(state));
   on(['results', 'settings', 'structure'], render);
   on(['orbital'], (st) => {
@@ -68,6 +71,8 @@ function render(st) {
   const notes = [];
   if (scf.symmetry_note) notes.push(scf.symmetry_note);
   if (!scf.lumo) notes.push(S.noLumo);
+  // MP2 / CCSD in a solvent: how the correlation step treats the solvent (stage SB, field solvent.note)
+  if (scf.solvent && scf.solvent.note) notes.push(scf.solvent.note);
   el.noteBanner.hidden = !notes.length;
   el.noteBanner.textContent = notes.join(' ');
   // summary
@@ -111,7 +116,9 @@ function render(st) {
 function basisLabel(settings) {
   if (!settings) return '';
   const b = (state.meta.basis_sets || []).find((x) => x.id === settings.basis);
-  return ` / ${b ? b.label : settings.basis}`;
+  // registered setting controls may add a short text (e.g. the solvent); none in the core
+  const extra = settingSummaries(settings).map((x) => ` / ${x}`).join('');
+  return ` / ${b ? b.label : settings.basis}${extra}`;
 }
 
 function renderTable(st) {
@@ -150,3 +157,26 @@ function markTable(st) {
 }
 
 export function levelDiagram() { return diagram; }
+
+/**
+ * Opt-in multi-selection mode of the level diagram (used by the CASSCF feature).
+ * p = {bar: Element shown above the diagram, selected: [MO index], onToggle(orbitals), onShow(sel),
+ * onCrowd({levels: [[MO index…]…], x, y}) for nearly coincident levels, showTitle} or null (back to the normal single-orbital selection).  Call again with the same bar
+ * to update the selection.
+ */
+export function setLevelPicker(p) {
+  picker = p || null;
+  if (!el.pickSlot) return;
+  const bar = picker && picker.bar ? picker.bar : null;
+  if (el.pickSlot.firstChild !== bar) el.pickSlot.replaceChildren(...(bar ? [bar] : []));
+  el.pickSlot.hidden = !picker;
+  // more room for the diagram while choosing: the summary is hidden (CSS .lvl-picking)
+  el.content.classList.toggle('lvl-picking', !!picker);
+  if (diagram) {
+    diagram.setPick(picker ? {
+      selected: picker.selected, onToggle: picker.onToggle, onShow: picker.onShow, onCrowd: picker.onCrowd, showTitle: picker.showTitle,
+    } : null);
+  }
+}
+
+export function levelPickerActive() { return !!picker; }

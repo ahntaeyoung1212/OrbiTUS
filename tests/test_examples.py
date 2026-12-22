@@ -1,4 +1,5 @@
-"""The 137 bundled sample molecules (0.2.3): files, table, formulas, spins, meta.
+"""The bundled sample molecules: the 137 of 0.2.3 and the 20 of 0.3.0 (complexes, dimers,
+transition-state guesses, second structures): files, table, formulas, charges, spins, meta.
 
 Fast checks only: no SCF. The one-time energy comparison with the source
 database was done outside the test suite (see docs/API.md, Version 0.2.3).
@@ -17,10 +18,34 @@ OLD = ["H2", "N2", "O2", "F2", "HF", "CO", "OH", "CO2", "HCN", "C2H2", "H2O", "H
 # new in 0.2.3 with an experimental bond length (diatomics) or a hand-built geometry
 NOT_FROM_DATABASE = ["Li2", "B2", "Cl2", "Br2", "I2", "HCl", "HBr", "HI", "LiH", "NO", "S2", "LiF", "NaCl",
                      "BeH2", "XeF2", "BH3", "B2H6"]
-# PySCF 2.15's STO-3G has no xenon
-NO_STO3G = {"XeF2", "XeF4"}
+# PySCF 2.15's STO-3G has no xenon or platinum
+NO_STO3G = {"XeF2", "XeF4", "PtCl4_2minus"}
+# new in 0.3.0 (proposed by the feature stages; hand-built, provenance "hand-built ... (stage X ...)")
+NEW_030 = {"CH3": ("hydrocarbon", 0, 1), "TiF6_2minus": ("complex", -2, 0), "CrCO6": ("complex", 0, 0),
+           "NiCO4": ("complex", 0, 0), "PtCl4_2minus": ("complex", -2, 0), "NiCN4_2minus": ("complex", -2, 0),
+           "CoNH36_3plus": ("complex", 3, 0), "FeH2O6_2plus": ("complex", 2, 4), "Ar2": ("dimer", 0, 0),
+           "CH4_dimer": ("dimer", 0, 0), "H2O_dimer": ("dimer", 0, 0), "C6H6_dimer_T": ("dimer", 0, 0),
+           "HCN_HNC_TS": ("reaction", 0, 0), "NH3_planar": ("reaction", 0, 0), "C2H6_eclipsed": ("reaction", 0, 0),
+           "SN2_ClCH3Cl_TS": ("reaction", -1, 0), "CH4_planar": ("shape", 0, 0), "H2O_linear": ("shape", 0, 0),
+           "SF6_elongated": ("shape", 0, 0), "C2H4_twisted": ("shape", 0, 0)}
 
 IDS = [e["id"] for e in options.EXAMPLES]
+
+# the 137 ids of 0.2.3 in their order (kept unchanged in 0.3.0)
+OLD_ORDER = [
+    "H2", "N2", "O2", "F2", "HF", "CO", "OH", "Li2", "B2", "Cl2", "Br2", "I2", "HCl", "HBr", "HI", "LiH", "NO",
+    "S2", "LiF", "NaCl", "CO2", "HCN", "H2O", "H2S", "O3", "SO2", "NO2", "N2O", "CS2", "OCS", "H2Se", "OF2",
+    "BeH2", "XeF2", "NH3", "CH4", "PH3", "AsH3", "SiH4", "GeH4", "H2O2", "N2H4", "BH3", "B2H6", "BF3", "SF6",
+    "BCl3", "NF3", "PCl3", "CF4", "CCl4", "SiCl4", "TiCl4", "SF4", "ClF3", "BrF5", "PF5", "PCl5", "XeF4", "MoF6",
+    "SO3", "N2O4", "HNO3", "H2SO4", "H3PO4", "P4", "S8", "C2H2", "C2H4", "C2H6", "C3H8", "butane", "neopentane",
+    "cyclopropane", "cyclohexane", "propene", "butadiene", "hexatriene", "cyclobutadiene", "cyclopentadiene",
+    "cyclooctatetraene", "propyne", "cubane", "adamantane", "C6H6", "toluene", "naphthalene", "anthracene",
+    "azulene", "pyridine", "pyrrole", "furan", "thiophene", "imidazole", "phenol", "aniline", "nitrobenzene",
+    "benzoquinone", "H2CO", "methanol", "ethanol", "dimethyl_ether", "ethylene_oxide", "acetaldehyde", "acetone",
+    "acrolein", "formic_acid", "acetic_acid", "methylamine", "formamide", "urea", "acetonitrile", "nitromethane",
+    "CH3F", "CH3Cl", "CHCl3", "DMSO", "glycine", "alanine", "adenine", "thymine", "guanine", "cytosine",
+    "glucose", "caffeine", "H", "He", "Li", "Be", "C", "N", "O", "F", "Ne", "Na", "Cl", "Ti",
+]
 
 
 def _read(eid):
@@ -29,18 +54,23 @@ def _read(eid):
 
 def _counts(formula):
     out = {}
+    # one level of parentheses: Cr(CO)6, (H2O)2
+    formula = re.sub(r"\(([^()]*)\)(\d*)", lambda m: m.group(1) * int(m.group(2) or 1), formula)
     for el, n in re.findall(r"([A-Z][a-z]?)(\d*)", formula):
         out[el] = out.get(el, 0) + (int(n) if n else 1)
     return out
 
 
 def test_counts_and_groups():
-    assert len(options.EXAMPLES) == 137
+    assert len(options.EXAMPLES) == 137 + 20
     atoms = [e for e in options.EXAMPLES if e["group"] == "atom"]
     assert len(atoms) == 12
     groups = [g[0] for g in options.EXAMPLE_GROUPS]
     assert groups == ["diatomic", "triatomic", "hydride", "halide", "oxide", "hydrocarbon", "aromatic",
-                      "functional", "bio", "atom"]
+                      "functional", "bio", "complex", "dimer", "reaction", "shape", "atom"]
+    # the 137 samples of 0.2.3 keep their order; the new ones are the 20 listed
+    assert [i for i in IDS if i not in NEW_030] == OLD_ORDER
+    assert {e["id"]: e["group"] for e in options.EXAMPLES if e["id"] in NEW_030} == {k: v[0] for k, v in NEW_030.items()}
     for e in options.EXAMPLES:
         assert e["group"] in groups, e["id"]
     for g in groups:
@@ -81,12 +111,16 @@ def test_file_parses_and_geometry_is_sane(eid):
         d = np.linalg.norm(X[:, None, :] - X[None, :, :], axis=2)
         d[np.diag_indices(len(symbols))] = np.inf
         assert d.min() > 0.5, f"{eid}: atoms {d.min():.3f} A apart"
-        assert not xyzio.geometry_warnings(symbols, X), eid   # one connected molecule
+        w = xyzio.geometry_warnings(symbols, X)
+        if options.example_info(eid)["group"] == "dimer":     # two molecules on purpose
+            assert len(w) == 1 and w[0].startswith("結合でつながっていない部分が 2 つ"), (eid, w)
+        else:
+            assert not w, eid   # one connected molecule
 
 
 def test_formulas_and_atom_counts():
     by_id = {e["id"]: e for e in options.example_list()}
-    assert len(by_id) == 137
+    assert len(by_id) == 157
     for eid in IDS:
         symbols, _, _ = _read(eid)
         e = by_id[eid]
@@ -96,17 +130,22 @@ def test_formulas_and_atom_counts():
         assert e["formula_html"] == xyzio.formula_html(e["formula"])
     # conventional formulas instead of Hill order where that would look odd
     for eid, want in [("H2SO4", "H2SO4"), ("H3PO4", "H3PO4"), ("SO2", "SO2"), ("NaCl", "NaCl"),
-                      ("XeF4", "XeF4"), ("N2H4", "N2H4"), ("H2O", "H2O"), ("NH3", "NH3"), ("C6H6", "C6H6")]:
+                      ("XeF4", "XeF4"), ("N2H4", "N2H4"), ("H2O", "H2O"), ("NH3", "NH3"), ("C6H6", "C6H6"),
+                      ("CrCO6", "Cr(CO)6"), ("FeH2O6_2plus", "Fe(H2O)6"), ("H2O_dimer", "(H2O)2")]:
         assert by_id[eid]["formula"] == want
 
 
 def test_suggested_spin_parity_and_overrides():
     overrides = {e["id"]: e["spin"] for e in options.EXAMPLES if e["spin"] is not None}
-    assert overrides == {"O2": 2, "B2": 2, "S2": 2}
+    assert overrides == {"O2": 2, "B2": 2, "S2": 2, "FeH2O6_2plus": 4}
+    charges = {e["id"]: e["charge"] for e in options.EXAMPLES if e["charge"]}
+    assert charges == {k: v[1] for k, v in NEW_030.items() if v[1]}
     for eid in IDS:
         symbols, _, _ = _read(eid)
         spin = options.example_spin(eid, symbols)
-        assert (xyzio.n_electrons(symbols) - spin) % 2 == 0, eid
+        assert (xyzio.n_electrons(symbols, options.example_charge(eid)) - spin) % 2 == 0, eid
+        if eid in NEW_030:
+            assert (options.example_charge(eid), spin) == NEW_030[eid][1:], eid
         if eid in overrides:
             assert spin == overrides[eid]
     for eid, want in [("NO", 1), ("NO2", 1), ("OH", 1), ("H2O", 0), ("N", 3), ("Ti", 2)]:
@@ -116,7 +155,7 @@ def test_suggested_spin_parity_and_overrides():
 @pytest.mark.parametrize("eid", IDS)
 def test_build_mol_sto3g(eid):
     symbols, X, _ = _read(eid)
-    st = options.normalize_settings({"spin": options.example_spin(eid, symbols)})
+    st = options.normalize_settings({"spin": options.example_spin(eid, symbols), "charge": options.example_charge(eid)})
     assert st["basis"] == "sto-3g"   # the app's default basis
     if eid in NO_STO3G:
         with pytest.raises(calc.CalcError) as ei:
@@ -134,7 +173,9 @@ def test_provenance_lines():
         _, _, comment = _read(eid)
         e = options.example_info(eid)
         assert comment.lower().startswith(e["name_en"].lower()), (eid, comment)
-        if eid in NOT_FROM_DATABASE:
+        if eid in NEW_030:
+            assert "hand-built" in comment and "(stage" in comment, eid
+        elif eid in NOT_FROM_DATABASE:
             assert "experimental" in comment or "hand-built" in comment, eid
         else:
             assert re.search(r"PubChem CID \d+", comment) or re.search(r"idealized\b.*geometry", comment), (eid, comment)
@@ -144,7 +185,7 @@ def test_meta_and_example_load(server):
     st, m = server.get("/api/meta")
     assert st == 200
     assert [g["id"] for g in m["example_groups"]] == [g[0] for g in options.EXAMPLE_GROUPS]
-    assert len(m["examples"]) == 137
+    assert len(m["examples"]) == 157
     e = next(x for x in m["examples"] if x["id"] == "benzoquinone")
     assert e["group"] == "aromatic" and e["name_en"] == "1,4-Benzoquinone" and e["featured"] is False
     assert next(x for x in m["examples"] if x["id"] == "H2O")["featured"] is True
@@ -155,6 +196,14 @@ def test_meta_and_example_load(server):
     assert s["suggested_spin"] == 0
     st, s = server.post("/api/structure", {"text": "2\nx\nS 0 0 0\nS 0 0 1.889\n", "filename": "s2.xyz"})
     assert st == 200 and s["example"] is None and s["suggested_spin"] == 0   # a file: parity only
+    # an ion: the charge is suggested with the structure (the page sets it), 2S from the charged count
+    st, s = server.post("/api/structure", {"example": "TiF6_2minus"})
+    assert st == 200 and s["suggested_charge"] == -2 and s["suggested_spin"] == 0 and s["formula"] == "TiF6"
+    assert next(x for x in m["examples"] if x["id"] == "TiF6_2minus")["charge"] == -2
+    st, s = server.post("/api/structure", {"example": "FeH2O6_2plus"})
+    assert st == 200 and (s["suggested_charge"], s["suggested_spin"]) == (2, 4)
+    st, s = server.post("/api/structure", {"example": "H2O"})
+    assert st == 200 and s["suggested_charge"] == 0
     st, t = server.get("/api/examples/caffeine", text=True)
     assert st == 200 and t.split()[0] == "24"   # a Windows checkout has CRLF line ends
 
@@ -186,6 +235,11 @@ POINT_GROUPS = {
     "thymine": "Cs", "guanine": "Cs", "cytosine": "Cs", "glucose": "C1", "caffeine": "Cs", "H": "Kh",
     "He": "Kh", "Li": "Kh", "Be": "Kh", "C": "Kh", "N": "Kh", "O": "Kh",
     "F": "Kh", "Ne": "Kh", "Na": "Kh", "Cl": "Kh", "Ti": "Kh",
+    # 0.3.0
+    "CH3": "D3h", "TiF6_2minus": "Oh", "CrCO6": "Oh", "NiCO4": "Td", "PtCl4_2minus": "D4h", "NiCN4_2minus": "D4h",
+    "CoNH36_3plus": "S6", "FeH2O6_2plus": "Th", "Ar2": "Dinfh", "CH4_dimer": "D2h", "H2O_dimer": "Cs",
+    "C6H6_dimer_T": "C2v", "HCN_HNC_TS": "Cs", "NH3_planar": "D3h", "C2H6_eclipsed": "D3h", "SN2_ClCH3Cl_TS": "D3h",
+    "CH4_planar": "D4h", "H2O_linear": "Dinfh", "SF6_elongated": "D4h", "C2H4_twisted": "D2d",
 }
 
 

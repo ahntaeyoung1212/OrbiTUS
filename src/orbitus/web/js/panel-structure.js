@@ -6,6 +6,7 @@ import { exportFile, setTrajStep, trajectoryFrames } from './actions.js';
 import { copyText, toast } from './ui.js';
 import { linePlot } from './plot.js';
 import { dist } from './geom.js';
+import { renderCrystalStructure } from './crystal-structure.js';
 
 let el = {};
 
@@ -46,6 +47,11 @@ function render(st) {
   el.empty.hidden = !!s;
   el.content.hidden = !s;
   if (!s) return;
+  if (s.kind === 'crystal') { // stage SF: space group, cell, neighbours, fractional coordinates
+    renderCrystalStructure(st, el);
+    return;
+  }
+  el.coordsBody.parentNode.hidden = false;
   const pg = s.point_group || {};
   const kv = [];
   kv.push([S.pointGroup, `<span class="pg-big">${safeHtml(pg.label_html || pg.schoenflies || '')}</span>${pg.order ? ` <span class="sub">(${esc(S.order)} ${pg.order})</span>` : ''}`]);

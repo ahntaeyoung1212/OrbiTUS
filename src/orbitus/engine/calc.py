@@ -91,6 +91,13 @@ def _basis_has(basis, symbol):
         return False
 
 
+# Hooks applied in order at the end of make_mf: fn(mf, mol, settings) -> mf
+# (e.g. solvent or dispersion from a registered setting). Every calculation that
+# builds a mean-field object (single_point, optimize, vibration, scan) goes
+# through make_mf; the MO diagram (CrystOD) does not.
+MF_HOOKS: list = []
+
+
 def make_mf(mol, settings):
     from pyscf import dft, scf
     kind = options.resolve_method(settings)
@@ -102,6 +109,12 @@ def make_mf(mol, settings):
         cls = {"restricted": scf.RHF, "unrestricted": scf.UHF, "rohf": scf.ROHF}[kind]
         mf = cls(mol)
     mf.verbose = 0
+    # no HDF5 checkpoint at every SCF cycle: nothing reads it (the SCF scanner of the
+    # optimisations restarts from the previous density, and the CASSCF of stage SD inherits
+    # None); it cost seconds per SCF on a busy disk (stage SL)
+    mf.chkfile = None
+    for hook in list(MF_HOOKS):
+        mf = hook(mf, mol, settings)
     return mf
 
 
@@ -161,7 +174,24 @@ def _channels(mf):
     return [("restricted", e, np.asarray(mf.mo_occ), np.asarray(mf.mo_coeff))]
 
 
-def scf_result(mf, mol, settings, sym, timing):
+# Hooks applied in order at the very end of scf_result: fn(res, mf, mol, settings) -> None;
+# may add JSON-ready keys to res (e.g. res["solvent"]). mf is the object built by
+# make_mf (after MF_HOOKS). An exception in a hook is logged and ignored. A hook that
+# has a parameter named ``emit`` (or **kwargs) also gets the job's event function, to log:
+# fn(res, mf, mol, settings, emit=_noop).
+SCF_RESULT_HOOKS: list = []
+
+
+def _hook_takes_emit(hook) -> bool:
+    import inspect
+    try:
+        params = inspect.signature(hook).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "emit" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def scf_result(mf, mol, settings, sym, timing, emit=_noop):
     """ScfResult dict (API) and the arrays the session keeps for cubes."""
     chans = _channels(mf)
     orbitals, levels = {}, {}
@@ -211,7 +241,7 @@ def scf_result(mf, mol, settings, sym, timing):
     except Exception:
         dip = np.zeros(3)
     if sym.get("kind") == "no_table" and not notes:
-        notes.append("この点群には指標表がないため，軌道のラベルはありません．")
+        notes.append("この点群では対称操作を指標表と対応づけられないため，軌道のラベルはありません（準位のエネルギーには影響しません）．")
     res = {
         "settings": dict(settings),
         "method_label": options.method_label(settings),
@@ -238,6 +268,14 @@ def scf_result(mf, mol, settings, sym, timing):
         "mo_occ": {c[0]: c[2] for c in chans},
     }
     arrays.update(dos_matrices(mf, mol))
+    for hook in list(SCF_RESULT_HOOKS):
+        try:
+            if _hook_takes_emit(hook):
+                hook(res, mf, mol, settings, emit=emit)
+            else:
+                hook(res, mf, mol, settings)
+        except Exception as exc:  # noqa: BLE001
+            emit("log", text=f"SCF result hook {getattr(hook, '__name__', hook)} failed: {type(exc).__name__}: {exc}")
     return res, arrays
 
 
@@ -386,7 +424,7 @@ def single_point(symbols, coords, settings, sym, emit=_noop):
     if not mf.converged:
         emit("log", text="WARNING: SCF did not converge")
     emit("stage", text="軌道のラベル（既約表現）を決めています…")
-    res, arrays = scf_result(mf, mol, settings, sym, t)
+    res, arrays = scf_result(mf, mol, settings, sym, t, emit)
     if options.is_correlated(settings):
         apply_correlation(res, correlation(mf, settings, emit))
     return res, arrays, mf, mol
@@ -520,6 +558,7 @@ def optimize(symbols, coords, settings, sym, tolerance, symmetrize, max_steps=10
     R = _kabsch(X - com_x, start - com_s)
     final = (X - com_x) @ R.T + com_s
     return {"converged": bool(conv), "trajectory": traj, "final_coords": final,
+            "max_shift_a": float(np.linalg.norm(final - start, axis=1).max()),
             "timing_s": time.perf_counter() - t0}
 
 
@@ -544,6 +583,8 @@ def vibration(symbols, coords, settings, sym, emit=_noop):
     t1 = time.perf_counter()
     hobj = mf.Hessian()
     hobj.verbose = 0
+    from . import vibspec
+    mo1_store = vibspec.capture_mo1(hobj)   # CPHF solution of the Hessian, for the IR intensities
     hess = hobj.kernel()
     emit("log", text=f"Hessian: {time.perf_counter() - t1:.2f} s")
     emit("stage", text="基準振動を求めています…")
@@ -560,8 +601,16 @@ def vibration(symbols, coords, settings, sym, emit=_noop):
     coords_ang = mol.atom_coords(unit="Angstrom")
     lab = symmetry.vib_labels(symbols, coords_ang, mol.atom_mass_list(), freqs, modes, sym)
     vib = vibration_result(freqs, modes, red_mass, fc, lab, scf_res, settings, sym)
-    vib["timing_s"] = round(time.perf_counter() - t0, 3)
     vib["hessian_timing_s"] = round(time.perf_counter() - t1, 3)
+    try:   # stage SC: with imaginary modes, the sentence depends on whether this is a stationary point
+        from . import reaction as _rx
+        _rx.annotate_stationarity(vib, mf, emit)
+    except Exception as exc:  # noqa: BLE001
+        emit("log", text=f"stationarity check skipped: {type(exc).__name__}: {exc}")
+    emit("stage", text="IR 強度と選択律を求めています…")
+    vibspec.augment_vibration(vib, mf=mf, mol=mol, mo1_store=mo1_store, norm_modes=modes, freqs=freqs,
+                              settings=settings, sym=sym, symbols=symbols, coords=coords, emit=emit)
+    vib["timing_s"] = round(time.perf_counter() - t0, 3)
     return scf_res, arrays, vib
 
 
@@ -630,17 +679,22 @@ def vibration_result(freqs, modes, red_mass, fc, lab, scf_res, settings, sym):
     notes = []
     if has_imag:
         n_im = sum(1 for f in freqs if f < 0)
-        notes.append(f"虚数振動数が {n_im} 個あります（負の値で表示）．この構造はエネルギー極小ではありません．"
-                     "先に構造緩和をしてから振動解析をしてください．")
+        if n_im == 1:   # stage SC: one imaginary mode = a transition state candidate, not "optimise first"
+            notes.append("虚数振動数が 1 個あります（負の値で表示）．エネルギー極小ではありません．勾配が 0 の点（停留点）なら"
+                         "遷移状態（反応の峠）で，その振動の向きが反応座標です．構造緩和をするか，「⑦ 遷移状態の探索」で確かめてください．")
+        else:
+            notes.append(f"虚数振動数が {n_im} 個あります（負の値で表示）．この構造はエネルギー極小でも遷移状態でもありません"
+                         "（高次の鞍点）．先に構造緩和をしてから振動解析をしてください．")
     if lab.get("note"):
         notes.append(lab["note"])
     if sym.get("kind") == "no_table":
-        notes.append("この点群には指標表がないため，既約表現と IR / Raman 活性はわかりません．")
+        notes.append("この点群では対称操作を指標表と対応づけられないため，既約表現と IR / Raman 活性はわかりません．")
     if not scf_res.get("converged", True):
         notes.append("SCF が収束していないため，振動数は信頼できません．")
     linear = sym.get("kind") == "linear"
     return {
         "settings": dict(settings), "method_label": scf_res["method_label"],
+        "theory_label": scf_res.get("theory_label") or options.theory_label(settings),
         "e_tot_ha": scf_res["e_tot_ha"], "e_tot_ev": scf_res["e_tot_ev"],
         "linear": linear, "n_modes": len(freqs),
         "gamma_vib": lab["gamma_text"], "gamma_vib_html": lab["gamma_html"],

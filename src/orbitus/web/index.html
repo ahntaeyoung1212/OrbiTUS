@@ -30,7 +30,8 @@
       <button class="btn btn-ghost" id="btn-workspace"></button>
       <button class="btn btn-ghost" id="btn-settings" aria-haspopup="dialog"></button>
     </div>
-    <input type="file" id="file-input" accept=".xyz,.sdf,.mol,.XYZ,.SDF,.MOL" hidden>
+    <!-- no accept filter: crystal files POSCAR / CONTCAR have no suffix; loadFile refuses other files -->
+    <input type="file" id="file-input" hidden>
   </header>
 
   <main id="main">
@@ -50,14 +51,7 @@
 
     <aside id="right" class="panel">
       <nav class="tabs" id="tabs" role="tablist"></nav>
-      <div class="tab-pages">
-        <div class="tab-page" id="page-levels" role="tabpanel"></div>
-        <div class="tab-page" id="page-dos" role="tabpanel" hidden></div>
-        <div class="tab-page" id="page-vib" role="tabpanel" hidden></div>
-        <div class="tab-page" id="page-scan" role="tabpanel" hidden></div>
-        <div class="tab-page" id="page-structure" role="tabpanel" hidden></div>
-        <div class="tab-page" id="page-log" role="tabpanel" hidden></div>
-      </div>
+      <div class="tab-pages" id="tab-pages"><!-- div.tab-page#page-<id> per registered tab (js/registry.js) --></div>
     </aside>
   </main>
 </div>

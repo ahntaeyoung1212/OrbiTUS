@@ -26,7 +26,7 @@ class ReportError(ValueError):
 
 
 class SelfTest:
-    def __init__(self, directory, timeout=240.0, on_finish=None):
+    def __init__(self, directory, timeout=480.0, on_finish=None):
         self.dir = os.path.abspath(directory)
         os.makedirs(self.dir, exist_ok=True)
         self.workspace = os.path.join(self.dir, "workspace")

@@ -1,11 +1,13 @@
-// Left panel: 計算設定, estimate hint, the four actions, running job card.
+// Left panel: 計算設定 (+ registered setting controls), estimate hint, running job card,
+// the registered actions (「計算」 and the collapsible 「発展」).
 import { S, t } from './strings.js';
-import { h, esc, fmt, fmtTime, multName, HA_EV } from './format.js';
-import { state, on, jobRunning, set } from './store.js';
-import { updateSettings, runJob, cancelJob, reapplySymmetry, fmtDuration, isCorrelated, bondLength } from './actions.js';
-import { openScanDialog } from './panel-scan.js';
+import { h, esc, fmtTime, multName, HA_EV } from './format.js';
+import { state, on, jobRunning } from './store.js';
+import { updateSettings, runJob, cancelJob, reapplySymmetry, fmtDuration, isCorrelated, estimateKey } from './actions.js';
 import { linePlot } from './plot.js';
-import { openModDialog } from './modiagram.js';
+import { allActions, actionFor, actionDone, circled, jobSpec, allSettingControls, kindMatches, structureKind } from './registry.js';
+
+const ADV_OPEN_KEY = 'orbitus.advancedActionsOpen';
 
 let el = {};
 
@@ -119,33 +121,52 @@ export function initLeft() {
   };
   tolBtn.addEventListener('click', applyTol);
   tolIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyTol(); });
+  // registered setting controls: after the built-in ones of their section
+  const controls = allSettingControls().map((c) => ({ c, box: h('div', { class: 'field setting-ctl', 'data-key': c.key }) }));
+  for (const { c, box } of controls) {
+    fillSettingDefault(c.key);
+    try {
+      c.render(box, state, (v) => updateSettings({ [c.key]: v }));
+    } catch (e) { console.error(e); }
+  }
+  const mainCtl = controls.filter((x) => x.c.section !== 'advanced').map((x) => x.box);
+  const advCtl = controls.filter((x) => x.c.section === 'advanced').map((x) => x.box);
+  const methodField = h('div', { class: 'field' }, h('label', { text: S.method }), mSel);
+  const symField = h('div', { class: 'field' },
+    h('label', { class: 'check' }, symChk, h('span', { text: S.symmetrize })),
+    h('div', { class: 'lbl', style: 'margin-top:8px', text: S.tolerance }),
+    h('div', { class: 'tol-row' }, tolIn, tolBtn),
+    h('div', { class: 'note', text: S.symHelp }));
   const adv = h('details', { class: 'adv' },
     h('summary', { text: S.advanced }),
-    h('div', { class: 'field' }, h('label', { text: S.method }), mSel),
-    h('div', { class: 'field' },
-      h('label', { class: 'check' }, symChk, h('span', { text: S.symmetrize })),
-      h('div', { class: 'lbl', style: 'margin-top:8px', text: S.tolerance }),
-      h('div', { class: 'tol-row' }, tolIn, tolBtn),
-      h('div', { class: 'note', text: S.symHelp })));
+    methodField, symField,
+    advCtl);
 
   const est = h('div', { class: 'estimate' });
 
-  // actions
-  const mk = (n, kind, title, desc) => {
-    const b = h('button', { class: 'action', type: 'button' },
-      h('span', { class: 'a-num', text: n }), h('span', { class: 'a-title', text: title }), h('span', { class: 'a-desc', text: desc }));
+  // actions (registry.js): 「計算」 = section 'basic', 「発展」 = section 'advanced'
+  const acts = allActions().map((a) => {
+    const num = h('span', { class: 'a-num' });
+    const b = h('button', { class: 'action', type: 'button', 'data-kind': a.kind || a.id, 'data-action': a.id },
+      num, h('span', { class: 'a-title', text: a.title }), h('span', { class: 'a-desc', text: a.desc }));
     b.addEventListener('click', () => {
-      if (kind === 'modiagram') openModDialog();
-      else if (kind === 'scan') openScanDialog();
-      else runJob(kind);
+      if (a.onClick) a.onClick(state);
+      else runJob(a.kind);
     });
-    return b;
-  };
-  const actScf = mk('1', 'scf', S.actScf, S.actScfDesc);
-  const actOpt = mk('2', 'optimize', S.actOpt, S.actOptDesc);
-  const actVib = mk('3', 'vibration', S.actVib, S.actVibDesc);
-  const actMod = mk('4', 'modiagram', S.actMod, S.actModDesc);
-  const actScan = mk('5', 'scan', S.actScan, S.actScanDesc);
+    return { a, b, num };
+  });
+  const basicBox = h('div', { class: 'actions' }, acts.filter((x) => x.a.section !== 'advanced').map((x) => x.b));
+  const advActs = acts.filter((x) => x.a.section === 'advanced');
+  let advBox = null;
+  if (advActs.length) {
+    advBox = h('details', { class: 'adv-actions' },
+      h('summary', { class: 'sec-title', text: S.advancedActionsTitle }),
+      h('div', { class: 'actions' }, advActs.map((x) => x.b)));
+    try { advBox.open = window.localStorage.getItem(ADV_OPEN_KEY) === '1'; } catch (e) { /* storage unavailable */ }
+    advBox.addEventListener('toggle', () => {
+      try { window.localStorage.setItem(ADV_OPEN_KEY, advBox.open ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+    });
+  }
 
   // job card
   const jcKind = h('span', { class: 'jc-kind' });
@@ -163,12 +184,13 @@ export function initLeft() {
 
   root.append(
     h('div', { class: 'sec-title', text: S.settingsTitle }),
-    theory, xcField, basis, chargeSpin, adv, est, jobcard,
+    theory, xcField, basis, chargeSpin, ...mainCtl, adv, est, jobcard,
     h('div', { class: 'sec-title', text: S.actionsTitle }),
-    h('div', { class: 'actions' }, actScf, actOpt, actVib, actMod, actScan),
+    basicBox,
   );
-  el = { theoryBtns, theoryNote, theories, actScan, xcSel, xcNote, xcField, bSel, bNote, ch, sp, spinInfo, mSel, symChk, tolIn, est,
-    actScf, actOpt, actVib, actMod, jobcard, jcKind, jcTime, jcStage, jcProg, jcPlotTitle, jcPlot, jcStop };
+  if (advBox) root.append(advBox);
+  el = { theory, basis, chargeSpin, methodField, symField, theoryBtns, theoryNote, theories, xcSel, xcNote, xcField, bSel, bNote, ch, sp, spinInfo, mSel, symChk, tolIn, est,
+    acts, advBox, controls, jobcard, jcKind, jcTime, jcStage, jcProg, jcPlotTitle, jcPlot, jcStop };
 
   on(['settings', 'structure', 'meta', 'estimate'], renderSettings);
   on(['estimate', 'estimatePending', 'structure', 'settings'], renderEstimate);
@@ -190,7 +212,10 @@ function renderSettings(st) {
   const tnote = [th && th.note ? th.note : '', isCorrelated(s.theory) ? S.corrRefNote : ''].filter(Boolean).join(' ');
   el.theoryNote.textContent = tnote;
   el.theoryNote.hidden = !tnote;
-  el.xcField.hidden = s.theory !== 'dft';
+  // a crystal (stage SF) has its own setting controls: the molecular ones are hidden
+  const molecule = structureKind(st) === 'molecule';
+  for (const x of [el.theory, el.basis, el.chargeSpin, el.methodField, el.symField]) x.hidden = !molecule;
+  el.xcField.hidden = !molecule || s.theory !== 'dft';
   el.xcSel.value = s.xc;
   const f = (meta.functionals || []).find((x) => x.id === s.xc);
   el.xcNote.textContent = f && f.note ? f.note : '';
@@ -212,6 +237,29 @@ function renderSettings(st) {
     html += `，${esc(t('spinCounts', { a: (N + s.spin) / 2, b: (N - s.spin) / 2 }))}`;
   }
   el.spinInfo.innerHTML = html;
+  // registered setting controls
+  for (const { c, box } of el.controls) {
+    fillSettingDefault(c.key);
+    box.hidden = !kindMatches(c, st);
+    if (c.update) {
+      try { c.update(st); } catch (e) { console.error(e); }
+    }
+  }
+}
+
+/** A registered setting missing from state.settings takes the server default (meta.defaults). */
+function fillSettingDefault(key) {
+  const s = state.settings;
+  if (!s || s[key] !== undefined) return;
+  const d = state.meta && state.meta.defaults && state.meta.defaults.settings;
+  if (d && d[key] !== undefined) { s[key] = d[key]; return; }
+  // settings of other structure kinds (crystal): meta.defaults_by_kind
+  const byKind = state.meta && state.meta.defaults_by_kind;
+  if (byKind) {
+    for (const k of Object.keys(byKind)) {
+      if (byKind[k] && byKind[k][key] !== undefined) { s[key] = byKind[k][key]; return; }
+    }
+  }
 }
 
 function renderEstimate(st) {
@@ -236,13 +284,27 @@ function renderEstimate(st) {
   if (first && !/[．。.!！?？]$/.test(first)) first += '．';
   let html = first ? `<div class="est-hint">${esc(first)}</div>` : '';
   const sec = e.seconds || {};
-  const items = [['①', 'scf'], ['②', 'optimize'], ['③', 'vibration']]
-    .filter(([, k]) => typeof sec[k] === 'number' && !blockReason(k, st, true))
-    .map(([n, k]) => `<span class="est-t${e.cost && e.cost[k] === 'heavy' ? ' heavy' : ''}">${n} ${esc(fmtDuration(sec[k]))}</span>`);
+  // actions with `estimate: true` (key from meta.estimate_keys) or their own `estimateKey`
+  const items = numberedActions(st)
+    .map(([n, a]) => [n, a, a.estimateKey || (a.estimate ? estimateKey(a.kind, e) : null)])
+    .filter(([, a, k]) => k && typeof sec[k] === 'number' && !blockReason(a.kind, st, true))
+    .map(([n, , k]) => `<span class="est-t${e.cost && e.cost[k] === 'heavy' ? ' heavy' : ''}">${circled(n)} ${esc(fmtDuration(sec[k]))}</span>`);
   const pending = st.estimatePending ? ` <span class="sub">(${esc(S.estimating)})</span>` : '';
   if (items.length) html += `<div class="est-times"><span class="est-lab">${esc(S.estTimes)}</span> ${items.join('<span class="est-sep">，</span>')}${pending}</div>`;
   else html += pending;
   el.est.innerHTML = html;
+}
+
+/** Actions shown for the current structure kind, with their numbers 1, 2, … (basic, then advanced). */
+function numberedActions(st) {
+  let n = 0;
+  return allActions().filter((a) => kindMatches(a, st) && actionVisible(a, st)).map((a) => [++n, a]);
+}
+
+/** An action may hide itself for some structures (spec.visible(state); stage SF: 「分子から結晶へ」 only for chains). */
+function actionVisible(a, st) {
+  if (typeof a.visible !== 'function') return true;
+  try { return !!a.visible(st); } catch (e) { console.error(e); return false; }
 }
 
 /** Why an action cannot run right now ('' = it can). */
@@ -250,34 +312,25 @@ export function blockReason(kind, st, ignoreJob) {
   if (!st.structure) return S.needMolecule;
   if (!ignoreJob && jobRunning()) return S.jobRunning;
   if (!ignoreJob && st.estimate && st.estimate.ok === false) return st.estimate.message || S.unknownError;
-  const single = st.structure.natoms === 1;
-  const s = st.settings;
-  if (kind === 'optimize' && single) return S.singleAtomOpt;
-  if (kind === 'vibration') {
-    if (single) return S.singleAtomVib;
-    if (isCorrelated(s.theory)) return S.vibMeanFieldOnly;
-    if (s.method === 'rohf') return S.rohfVib;
-  }
-  if (kind === 'scan' && bondLength(st.structure) === null) return S.scanNeedsDiatomic;
-  if (kind === 'modiagram') {
-    if (single) return S.singleAtomMod;
-    const unrestricted = s.method === 'unrestricted' || (s.method === 'auto' && (s.spin | 0) !== 0);
-    if (unrestricted) return S.modRestrictedOnly;
-  }
-  return '';
+  const a = actionFor(kind);
+  return a && a.blockReason ? a.blockReason(st) || '' : '';
 }
 
 function renderActions(st) {
-  const pairs = [[el.actScf, 'scf'], [el.actOpt, 'optimize'], [el.actVib, 'vibration'], [el.actMod, 'modiagram'], [el.actScan, 'scan']];
-  for (const [b, kind] of pairs) {
-    const why = blockReason(kind, st);
+  const nums = new Map(numberedActions(st).map(([n, a]) => [a.id, n]));
+  let advShown = 0;
+  for (const { a, b, num } of el.acts) {
+    const shown = nums.has(a.id);
+    b.hidden = !shown;
+    if (!shown) continue;
+    if (a.section === 'advanced') advShown++;
+    num.textContent = String(nums.get(a.id));
+    const why = blockReason(a.kind || a.id, st);
     b.disabled = !!why;
     b.title = why;
-    const R = st.results;
-    const done = kind === 'scf' ? R.scf : kind === 'optimize' ? R.optimize : kind === 'vibration' ? R.vibration
-      : kind === 'modiagram' ? R.modiagram : (R.scans && R.scans.length);
-    b.classList.toggle('done', !!done);
+    b.classList.toggle('done', actionDone(a, st));
   }
+  if (el.advBox) el.advBox.hidden = !advShown;
 }
 
 function renderJob(st) {
@@ -289,20 +342,19 @@ function renderJob(st) {
   el.jcKind.textContent = S.kindNames[j.kind] || j.kind;
   el.jcStage.textContent = j.cancelling ? S.stopping : j.stage || '…';
   el.jcStop.disabled = !!j.cancelling;
+  const spec = jobSpec(j.kind);
   if (j.progress && typeof j.progress.fraction === 'number') {
     el.jcProg.classList.remove('indet');
     el.jcProg.firstChild.style.width = `${Math.round(j.progress.fraction * 100)}%`;
-    if (j.progress.text && j.kind !== 'scan') el.jcStage.textContent = `${j.stage || ''} ${j.progress.text}`.trim();
+    if (j.progress.text && !(spec && spec.progressText === false)) el.jcStage.textContent = `${j.stage || ''} ${j.progress.text}`.trim();
   } else {
     el.jcProg.classList.add('indet');
   }
   let pts;
-  if (j.kind === 'scan') {
-    el.jcPlotTitle.textContent = S.plotScan;
-    pts = j.scanPoints.map((p) => ({ x: p.r, y: p.e_tot_ev }));
-  } else if (j.kind === 'optimize' && j.geomSteps.length) {
-    el.jcPlotTitle.textContent = S.plotOpt;
-    pts = j.geomSteps.map((g) => ({ x: g.step, y: g.energy_ev !== undefined ? g.energy_ev : g.energy_ha * HA_EV }));
+  const plot = spec && spec.jobPlot ? spec.jobPlot(j) : null;
+  if (plot) {
+    el.jcPlotTitle.textContent = plot.title || '';
+    pts = plot.points || [];
   } else if (j.ccIters.length) {
     el.jcPlotTitle.textContent = S.plotCc;
     pts = j.ccIters.map((c) => ({ x: c.cycle, y: c.e * HA_EV }));

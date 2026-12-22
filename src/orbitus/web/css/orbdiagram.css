@@ -1,0 +1,39 @@
+/* Feature `orbdiagram` (stage SE): dialog 「ウォルシュ図・相関図」 and tab 「軌道の相関」. */
+.od-dialog .od-mode { margin: 6px 0 10px; }
+.od-dialog .od-part { margin-bottom: 4px; }
+.od-dialog .od-kind { margin: 0 0 8px; }
+.od-dialog .od-umbrella { margin: 4px 0 8px; line-height: 1.6; }
+.od-dialog .od-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 6px; }
+.od-dialog .od-inrow { display: flex; align-items: center; gap: 5px; }
+.od-dialog .od-inrow input { flex: 1 1 auto; min-width: 0; }
+.od-dialog .od-unit { color: var(--muted); font-size: 13px; min-width: 14px; }
+.od-dialog .od-src { margin: 6px 0 8px; }
+.od-dialog textarea.od-xyz { width: 100%; box-sizing: border-box; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; resize: vertical; }
+.od-dialog select { max-width: 100%; }
+.od-dialog .od-method { display: block; margin-top: 8px; }
+.od-dialog .od-corrnote { margin: 2px 0 6px; color: var(--warn); }
+
+.od-content .od-head { font-size: 14px; margin: 0 0 6px; line-height: 1.5; }
+.od-content .od-head .sub { color: var(--muted); font-size: 13px; }
+.od-content .ctl-row { margin-bottom: 6px; }
+.od-virt-lbl { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.od-virt { height: 28px; font-size: 13px; }
+.od-box { flex: 0 0 auto; height: 440px; }
+@media (max-height: 820px) { .od-box { height: 380px; } .od-ebox { height: 200px; } }
+.od-svg { position: absolute; left: 0; top: 0; }
+.od-slider-row { margin: 8px 0 2px; }
+.od-slider-row .lbl { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.od-slider { flex: 1 1 140px; min-width: 100px; accent-color: var(--accent); }
+.od-slider-txt { font-size: 13px; min-width: 160px; }
+.od-text, .od-corr { font-size: 13.5px; line-height: 1.55; }
+.od-text .sub, .od-corr .sub { color: var(--muted); font-size: 12.5px; }
+.od-list, .od-notes { margin: 0 0 4px; padding-left: 18px; }
+.od-notes { color: var(--warn); font-size: 12.5px; margin-top: 4px; }
+.od-corr-head { font-weight: 600; margin: 4px 0 2px; }
+.od-corr-table { border-collapse: collapse; margin: 0 0 4px; }
+.od-corr-table td { padding: 1px 8px 1px 0; vertical-align: baseline; }
+.od-ehead { margin-top: 6px; font-size: 13.5px; }
+.od-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
+.od-ebox { flex: 0 0 auto; height: 230px; }
+.od-walsh { font-size: 12.5px; color: var(--muted); margin: 6px 0 4px; line-height: 1.55; }
+.tooltip .od-tip-warn { color: #B4500B; margin-top: 2px; }

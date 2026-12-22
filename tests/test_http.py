@@ -72,7 +72,11 @@ def test_full_session(server):
     assert s["point_group"]["schoenflies"] == "C2v" and s["natoms"] == 3
     rev = s["revision"]
     st, e = server.post("/api/estimate", {"settings": {}})
-    assert e["ok"] and e["nao"] == 7 and set(e["cost"]) == {"scf", "optimize", "vibration", "scan"}
+    core = {"scf", "optimize", "vibration", "scan"}
+    from orbitus.engine import options as _options
+    # the core keys, plus only the estimates registered by features (0.3)
+    assert e["ok"] and e["nao"] == 7 and set(e["cost"]) >= core
+    assert set(e["cost"]) - core <= set(_options.ESTIMATES) and set(e["cost"].values()) <= {"light", "medium", "heavy"}
 
     # no SCF yet -> 404 for the orbital
     st, _ = server.get("/api/orbital?channel=restricted&index=5&points=40", text=True)
