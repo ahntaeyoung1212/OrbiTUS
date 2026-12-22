@@ -65,6 +65,14 @@ def read_version():
 
 VERSION = read_version()
 
+# ORBITUS_EDITION=en: the English edition. It differs from the standard edition only by the
+# packaged file orbitus/edition.txt (one word; read by orbitus/i18n.py as the default
+# language). The file is made in the work path, never in the source tree. On Windows
+# build_windows.ps1 adds the same file to a copy of the finished standard build instead.
+EDITION = os.environ.get("ORBITUS_EDITION", "")
+if EDITION not in ("", "en"):
+    raise SystemExit(f"ORBITUS_EDITION={EDITION!r}: use 'en', or leave it unset")
+
 DATA_EXCLUDES = ["**/tests/**", "**/test/**", "**/*.h", "**/include/**", "**/cmake/**",
                  "**/pkgconfig/**", "**/*.pyi", "**/*.c", "**/*.pyx", "**/__pycache__/**"]
 
@@ -72,6 +80,12 @@ datas = [
     (os.path.join(PKG, "web"), "orbitus/web"),
     (os.path.join(PKG, "data"), "orbitus/data"),
 ]
+if EDITION:
+    _edition_file = os.path.join(workpath, "edition", "edition.txt")  # noqa: F821 (workpath: PyInstaller)
+    os.makedirs(os.path.dirname(_edition_file), exist_ok=True)
+    with open(_edition_file, "w", encoding="ascii", newline="\n") as f:
+        f.write(EDITION + "\n")
+    datas.append((_edition_file, "orbitus"))
 binaries = []
 hiddenimports = collect_submodules("orbitus")
 

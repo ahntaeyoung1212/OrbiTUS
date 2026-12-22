@@ -205,7 +205,8 @@ def test_get_settings(app_server, settings_file):
     assert s == 200
     assert r == {"workspace": st_mod.default_workspace(), "default": st_mod.default_workspace(), "is_default": True,
                  "locked": False, "source": "default", "settings_file": str(settings_file), "can_pick": False,
-                 "warning": None}
+                 "warning": None,
+                 "language": "ja", "language_source": "edition", "edition_language": "ja", "languages": ["ja", "en"]}
     assert c.get("/api/settings", token=False)[0] == 403
     assert c.post("/api/settings/workspace", {"reset": True}, token=False)[0] == 403
     assert c.post("/api/settings/workspace/pick", {}, token=False)[0] == 403

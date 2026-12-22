@@ -1,15 +1,16 @@
 // Entry point: boot, restore state, header, tabs, drag & drop, keyboard.
 import { api, netHooks } from './api.js';
-import { S, t } from './strings.js';
+import { S, t, L, LANG } from './strings.js';
 import { h, esc, safeHtml } from './format.js';
 import { state, on, set, touch, jobRunning, mark } from './store.js';
 import { Viewer } from './viewer.js';
-import { ctx, applyNewStructure, loadFile, loadExample, openWorkspace, resumeJob, stepOrbital, sanitizeSettings, onConn, setConn, scheduleEstimate, stopVibration } from './actions.js';
+import { ctx, applyNewStructure, restoreLoadOptions, loadFile, loadExample, openWorkspace, resumeJob, stepOrbital, sanitizeSettings, onConn, setConn, scheduleEstimate, stopVibration } from './actions.js';
 import { addLog, toast } from './ui.js';
 import { initLeft } from './panel-left.js';
 import { initViewerPanel } from './panel-viewer.js';
 import { initSettings, openSettingsDialog, showWorkspace } from './settings-dialog.js';
 import { initSamplePicker, closeSamplePicker } from './sample-picker.js';
+import { restoreAfterReload } from './handover.js';
 import { allTabs, tabVisible, freshResults, restoredResults, settingsFromResults } from './registry.js';
 import './features/index.js'; // registers the tabs, actions, job kinds, … of every feature
 
@@ -121,15 +122,17 @@ function start(meta, st) {
       state.settings.spin = st.structure.suggested_spin || 0;
       state.settings.charge = st.structure.suggested_charge || 0;
     }
+    restoreLoadOptions(state, st);
     applyNewStructure(st.structure, { keepResults: true });
     state.results = restoredResults(R);
     touch('results', 'settings');
     scheduleEstimate();
-    addLog('info', `状態を復元しました: ${st.structure.name}`);
+    addLog('info', L(`状態を復元しました: ${st.structure.name}`, `State restored: ${st.structure.name}`));
   }
   if (st && st.job && st.job.status === 'running') {
     resumeJob(st.job);
   }
+  if (restoreAfterReload(state)) scheduleEstimate(); // after a change of the language
   state.settings = sanitizeSettings(state.settings);
   touch('meta', 'structure', 'settings', 'results', 'tab');
   mark('start_done');
@@ -141,7 +144,7 @@ function start(meta, st) {
 }
 
 function initHeader() {
-  document.getElementById('brand-name').textContent = S.appName;
+  document.getElementById('brand-name').alt = S.appName;
   document.getElementById('brand-sub').textContent = S.appSub;
   const openBtn = document.getElementById('btn-open');
   const sampBtn = document.getElementById('btn-samples');
@@ -182,12 +185,13 @@ function renderMolInfo(st) {
     return;
   }
   if (s.kind === 'crystal') { // stage SF: space group and valence electrons of the primitive cell
+    const nVal = typeof s.n_electrons === 'number' ? s.n_electrons : '–';
     box.innerHTML =
       `<span class="formula">${safeHtml(s.formula_html || s.formula)}</span>` +
-      `<span class="chip">空間群 <b>${safeHtml((s.spacegroup && s.spacegroup.symbol_html) || '–')}</b></span>` +
+      `<span class="chip">${esc(L('空間群', 'Space group'))} <b>${safeHtml((s.spacegroup && s.spacegroup.symbol_html) || '–')}</b></span>` +
       `<span class="chip num">${esc(t('atomsCount', { n: s.natoms }))}</span>` +
-      `<span class="chip num">価電子 <b>${typeof s.n_electrons === 'number' ? s.n_electrons : '–'}</b> 個</span>` +
-      `<span class="molname" title="${esc(s.name)}">${esc(s.label ? s.label.replace(/\s*\([^()]*\)\s*$/, '') || s.label : s.name)}</span>`;
+      `<span class="chip num">${L(`価電子 <b>${nVal}</b> 個`, `<b>${nVal}</b> valence ${nVal === 1 ? 'electron' : 'electrons'}`)}</span>` +
+      nameSpan(s, s.label ? s.label.replace(/\s*\([^()]*\)\s*$/, '') || s.label : s.name);
     return;
   }
   const pg = s.point_group || {};
@@ -198,7 +202,13 @@ function renderMolInfo(st) {
     `<span class="chip">${esc(S.pointGroup)} <b>${safeHtml(pg.label_html || pg.schoenflies || '–')}</b></span>` +
     `<span class="chip num">${esc(t('atomsCount', { n: s.natoms }))}</span>` +
     `<span class="chip num">${esc(t('electronsCount', { n: nel }))}</span>` +
-    `<span class="molname" title="${esc(s.name)}">${esc(molName(s))}</span>`;
+    nameSpan(s, molName(s));
+}
+
+/** The name may end in an ellipsis: in English, where names are longer, the tooltip has it whole. */
+function nameSpan(s, shown) {
+  const title = LANG === 'en' && shown !== s.name ? `${shown} / ${s.name}` : s.name;
+  return `<span class="molname" title="${esc(title)}">${esc(shown)}</span>`;
 }
 
 /** Name in the header: a bundled sample shows its Japanese label without the note in
@@ -322,7 +332,7 @@ window.addEventListener('error', (e) => {
 });
 
 if (typeof $3Dmol === 'undefined') {
-  document.body.innerHTML = '<p style="padding:40px;font:16px sans-serif">3Dmol.js を読み込めませんでした．</p>';
+  document.body.innerHTML = `<p style="padding:40px;font:16px sans-serif">${L('3Dmol.js を読み込めませんでした．', '3Dmol.js could not be loaded.')}</p>`;
 } else {
   boot();
 }

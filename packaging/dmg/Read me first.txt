@@ -1,0 +1,61 @@
+How to install OrbiTUS (a GUI for PySCF + CrystOD), English edition
+
+== Requirements ==
+- A Mac with Apple silicon (M1 or later). It does not run on Intel Macs.
+- macOS 12.3 (Monterey) or later (macOS 13, 14, 15 and later also work).
+  To see your version, choose Apple menu > About This Mac.
+
+== Installation ==
+1. Drag OrbiTUS in this window onto the Applications folder on the right.
+2. When copying has finished, close this window and click the eject button
+   next to the disk in the Finder sidebar to eject the disk image.
+
+== Opening it for the first time (needed only once) ==
+This app has not been notarized by Apple. When you first double-click
+OrbiTUS in the Applications folder, macOS therefore shows a warning that
+the developer cannot be verified, and the app does not open.
+Allow it once as follows.
+
+- macOS 15 (Sequoia) or later
+  1. Close the warning (do not click "Move to Trash").
+  2. Open Apple menu > System Settings > Privacy & Security.
+  3. Scroll down. The Security section shows a message about OrbiTUS;
+     click "Open Anyway".
+  4. You are asked once more. Choose to open the app, and confirm with
+     your password or Touch ID.
+
+- macOS 12 to 14 (Monterey, Ventura, Sonoma)
+  1. Close the warning (do not click "Move to Trash").
+  2. Hold down the control key, click OrbiTUS, and choose "Open" from
+     the menu.
+  3. Click "Open" in the dialog that appears.
+
+From the second time on, just double-click the app to start it.
+
+== Language ==
+This edition starts in English. To switch between English and Japanese,
+click "Settings" at the top right of the app and use
+"言語 / Language". The app remembers your choice.
+The standard edition is the same app; it only starts in Japanese. Both
+editions have the same name and share the same settings, so installing one
+replaces the other.
+
+== Where results are saved ==
+At first, results are saved in the "OrbiTUS" folder in your home folder.
+You can change the folder in "Settings" at the top right of the app (the
+same folder is used the next time you start the app). If you change it,
+earlier results stay in the previous folder.
+
+== If you have used QuantumChem-TUS ==
+Up to version 0.2.0 this app was called QuantumChem-TUS. The old
+QuantumChem-TUS in the Applications folder is not removed automatically,
+so please move it to the Trash. Your earlier results (the QuantumChem-TUS
+folder in your home folder) stay as they are.
+
+== Uninstalling ==
+Move OrbiTUS from the Applications folder to the Trash.
+The results folder (OrbiTUS in your home folder, or the folder you chose
+in "Settings") is not removed; delete it yourself if you no longer need it.
+The settings, such as the results folder and the language, also remain, in
+~/Library/Application Support/OrbiTUS/settings.json (you may delete this
+file).

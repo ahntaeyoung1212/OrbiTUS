@@ -1,5 +1,5 @@
 // SVG vibrational-level diagram and harmonic-potential panel.
-import { S, t } from './strings.js';
+import { S, t, L } from './strings.js';
 import { fmt, esc, labelSvg } from './format.js';
 import { niceTicks } from './plot.js';
 import { vibLayout, minFigureHeight, modeName, freqText, NOTE_LINE } from './viblayout.js';
@@ -92,7 +92,8 @@ export class VibDiagram {
     if (g.hidden) {
       // part of the SVG, so that the saved image says it too; one sentence per line
       const note = t('vibHidden', { n: g.hidden });
-      const k = note.indexOf('．') + 1;
+      const end = L('．', '. ');
+      const k = note.indexOf(end) + end.length;
       [note.slice(0, k), note.slice(k)].forEach((x, i) => {
         s += `<text x="10" y="${g.noteY + i * NOTE_LINE}" class="vib-note">${esc(x)}</text>`;
       });
@@ -144,8 +145,9 @@ export function harmonicSvg(mode, width) {
   const hv = mode.energy_ev;
   let s = `<svg class="harm-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}">`;
   if (mode.imaginary) {
-    // one line, or two (broken after the first 「，」) when the panel is too narrow
-    const k = measure(S.imagPotential, 12.5, false) + 12 > W - 4 ? S.imagPotential.indexOf('，') + 1 : 0;
+    // one line, or two (broken after the first comma) when the panel is too narrow
+    const sep = L('，', ', ');
+    const k = measure(S.imagPotential, 12.5, false) + 12 > W - 4 ? S.imagPotential.indexOf(sep) + sep.length : 0;
     const lines = k ? [S.imagPotential.slice(0, k), S.imagPotential.slice(k)] : [S.imagPotential];
     lines.forEach((x, i) => { s += `<text x="12" y="${30 + 18 * i}" class="harm-note">${esc(x)}</text>`; });
     return s + '</svg>';

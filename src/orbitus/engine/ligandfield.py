@@ -35,6 +35,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import fragments, xyzio
+from ..i18n import plural, tr
 
 HARTREE_TO_EV = 27.211386245988
 EV_TO_CM1 = 8065.543937
@@ -60,12 +61,16 @@ def _radius(s):
 def find_metal(symbols):
     metals = fragments.d_block_atoms(symbols)
     if not metals:
-        raise LigandFieldError("no_metal", "この分子には d ブロックの遷移金属の原子がありません．"
-                                           "d 軌道の分裂は遷移金属錯体（例: [TiF6]2−，Cr(CO)6）で使ってください．")
+        raise LigandFieldError("no_metal", tr("この分子には d ブロックの遷移金属の原子がありません．"
+                                              "d 軌道の分裂は遷移金属錯体（例: [TiF6]2−，Cr(CO)6）で使ってください．",
+                                              "This molecule has no transition-metal (d-block) atom. Use the d-orbital "
+                                              "splitting for transition-metal complexes (e.g. [TiF6]2−, Cr(CO)6)."))
     if len(metals) > 1:
-        names = "，".join(f"{symbols[i]}{i + 1}" for i in metals)
-        raise LigandFieldError("several_metals", f"遷移金属の原子が {len(metals)} 個あります（{names}）．"
-                                                 "d 軌道の分裂は金属が 1 個の錯体でだけ表示できます．")
+        names = tr("，", ", ").join(f"{symbols[i]}{i + 1}" for i in metals)
+        raise LigandFieldError("several_metals", tr(f"遷移金属の原子が {len(metals)} 個あります（{names}）．"
+                                                    "d 軌道の分裂は金属が 1 個の錯体でだけ表示できます．",
+                                                    f"There are {len(metals)} transition-metal atoms ({names}). The d-orbital "
+                                                    "splitting is available only for complexes with one metal atom."))
     return metals[0]
 
 
@@ -144,27 +149,28 @@ def _sub(pg):
 
 def geometry_class(pg, cn, planar, oct_shell=False):
     if pg in OCT_GROUPS and cn == 6:
-        return "正八面体"
+        return tr("正八面体", "regular octahedron")
     if oct_shell and cn == 6:
         # the first shell is octahedral, the rest of the molecule lowers the point group
-        return "八面体配位（配位原子は正八面体の位置）"
+        return tr("八面体配位（配位原子は正八面体の位置）",
+                  "octahedral coordination (donor atoms at the corners of a regular octahedron)")
     if pg in ("Td", "T") and cn == 4:
-        return "正四面体"
+        return tr("正四面体", "regular tetrahedron")
     if pg == "D4h" and cn == 4:
-        return "平面四角形"
+        return tr("平面四角形", "square planar")
     if pg == "D4h" and cn == 6:
-        return "正方形の方向にひずんだ八面体"
+        return tr("正方形の方向にひずんだ八面体", "tetragonally distorted octahedron")
     if cn == 4 and planar:
-        return "平面四配位"
+        return tr("平面四配位", "planar, four-coordinate")
     if pg == "D3h" and cn == 5:
-        return "三方両錐"
+        return tr("三方両錐", "trigonal bipyramid")
     if pg == "C4v" and cn == 5:
-        return "四角錐"
+        return tr("四角錐", "square pyramid")
     if pg in ("D5h", "D5d") and cn == 10:
-        return "サンドイッチ（メタロセン）"
+        return tr("サンドイッチ（メタロセン）", "sandwich (metallocene)")
     if pg == "D3d" and cn == 6:
-        return "三方向にひずんだ八面体"
-    return f"配位数 {cn}"
+        return tr("三方向にひずんだ八面体", "trigonally distorted octahedron")
+    return tr(f"配位数 {cn}", f"coordination number {cn}")
 
 
 def _sqrt_overlap(S):
@@ -410,15 +416,15 @@ def _shape(cn, planar):
 def _set_names(pg, cn, shape, source, lowered=False):
     """(name of the "t" set, name of the "e" set)."""
     if lowered and source == "shape":
-        return "t2g 由来", "eg 由来"
+        return tr("t2g 由来", "t2g-derived"), tr("eg 由来", "eg-derived")
     if source == "irreps":
         if pg == "D4h" and cn == 6:
             return "b2g + eg", "a1g + b1g"
         if pg in SET_NAMES:
             return SET_NAMES[pg]
     if shape == "oct":
-        return "t2g 型", "eg 型"
-    return "t2 型", "e 型"
+        return tr("t2g 型", "t2g-type"), tr("eg 型", "eg-type")
+    return tr("t2 型", "t2-type"), tr("e 型", "e-type")
 
 
 def _classes(dlv, pg, cn, method, dfrac, shape):
@@ -462,20 +468,29 @@ def _delta(dlv, pg, cn, planar, classes=None, source=None, lowered=False):
             d = e_up - e_low
             mean = (source == "shape") or any(len(set(c)) > 1 for c in classes) or \
                 len({k for k, _ in low}) > 1 or len({k for k, _ in up}) > 1
-            text = f"{label}{'（平均）' if mean else ''} = ε（{up_name}）− ε（{low_name}）"
+            text = tr(f"{label}{'（平均）' if mean else ''} = ε（{up_name}）− ε（{low_name}）",
+                      f"{label}{' (mean)' if mean else ''} = ε({up_name}) − ε({low_name})")
             t_ir = [dlv[k]["irrep"] for k in sorted({k for k, _ in t})]
             e_ir = [dlv[k]["irrep"] for k in sorted({k for k, _ in e})]
             t_spread = max(E[k] for k, _ in t) - min(E[k] for k, _ in t)
             e_spread = max(E[k] for k, _ in e) - min(E[k] for k, _ in e)
             if lowered and source == "shape" and all(t_ir) and all(e_ir):
                 # octahedral first shell, lower point group (S6, D3d, …): name the descent and the splitting
-                text = (f"Δo（平均） = ε（eg 由来の 2 個の平均）− ε（t2g 由来の 3 個の平均）．配位原子は正八面体の位置に"
-                        f"ありますが，分子全体の点群は {_sub(pg)} なので，t2g は {' + '.join(t_ir)}"
-                        f"（{t_spread:.3f} eV の幅に分裂），eg は {' + '.join(e_ir)}"
-                        + (f"（{e_spread:.3f} eV の幅）" if len(e_ir) > 1 else "") +
-                        " になります．どの準位が t2g 由来かは，d の形（d(z²)・d(x²−y²) 型か d(xy)・d(yz)・d(xz) 型か）で決めました")
+                text = tr(f"Δo（平均） = ε（eg 由来の 2 個の平均）− ε（t2g 由来の 3 個の平均）．配位原子は正八面体の位置に"
+                          f"ありますが，分子全体の点群は {_sub(pg)} なので，t2g は {' + '.join(t_ir)}"
+                          f"（{t_spread:.3f} eV の幅に分裂），eg は {' + '.join(e_ir)}"
+                          + (f"（{e_spread:.3f} eV の幅）" if len(e_ir) > 1 else "") +
+                          " になります．どの準位が t2g 由来かは，d の形（d(z²)・d(x²−y²) 型か d(xy)・d(yz)・d(xz) 型か）で決めました",
+                          "Δo (mean) = ε(mean of the 2 eg-derived orbitals) − ε(mean of the 3 t2g-derived orbitals). The donor "
+                          f"atoms are at the corners of a regular octahedron, but the point group of the whole molecule is {_sub(pg)}, "
+                          f"so t2g becomes {' + '.join(t_ir)} (split over {t_spread:.3f} eV) and eg becomes {' + '.join(e_ir)}"
+                          + (f" (split over {e_spread:.3f} eV)" if len(e_ir) > 1 else "") +
+                          ". Which levels derive from t2g was decided by the shape of their d part (d(z²), d(x²−y²) type or "
+                          "d(xy), d(yz), d(xz) type)")
             elif source == "shape":
-                text += "．既約表現のラベルの代わりに d の形（d(z²)・d(x²−y²) 型か d(xy)・d(yz)・d(xz) 型か）で 3 個と 2 個に分けました"
+                text += tr("．既約表現のラベルの代わりに d の形（d(z²)・d(x²−y²) 型か d(xy)・d(yz)・d(xz) 型か）で 3 個と 2 個に分けました",
+                           ". The orbitals were divided into 3 and 2 by the shape of their d part (d(xy), d(yz), d(xz) type or d(z²), "
+                           "d(x²−y²) type) instead of by irrep labels")
             return {"ev": d, "cm1": d * EV_TO_CM1, "label": label, "kind": "sets", "text": text,
                     "lower": sorted({k for k, _ in low}), "upper": sorted({k for k, _ in up}),
                     "e_lower_ev": e_low, "e_upper_ev": e_up, "lower_name": low_name, "upper_name": up_name,
@@ -490,7 +505,8 @@ def _delta(dlv, pg, cn, planar, classes=None, source=None, lowered=False):
             up, low = by["b1g"], by["b2g"]
             d = E[up] - E[low]
             return {"ev": d, "cm1": d * EV_TO_CM1, "label": "Δ", "kind": "d4h", "class_source": "irreps",
-                    "text": "Δ = ε（b1g）− ε（b2g）（d(x²−y²) と d(xy) の差．八面体の Δo に当たる量）",
+                    "text": tr("Δ = ε（b1g）− ε（b2g）（d(x²−y²) と d(xy) の差．八面体の Δo に当たる量）",
+                               "Δ = ε(b1g) − ε(b2g) (difference between d(x²−y²) and d(xy), the counterpart of Δo of an octahedron)"),
                     "lower": [low], "upper": [up], "e_lower_ev": E[low], "e_upper_ev": E[up],
                     "lower_name": "b2g", "upper_name": "b1g",
                     "lower_orbitals": list(dlv[low]["orbitals"]), "upper_orbitals": list(dlv[up]["orbitals"]),
@@ -498,7 +514,8 @@ def _delta(dlv, pg, cn, planar, classes=None, source=None, lowered=False):
     low, up = len(dlv) - 2, len(dlv) - 1
     d = E[up] - E[low]
     return {"ev": d, "cm1": d * EV_TO_CM1, "label": "Δ", "kind": "top", "class_source": None,
-            "text": "Δ = いちばん上の準位 − その下の準位（この形には教科書で決まった Δ の定義がないので目安です）",
+            "text": tr("Δ = いちばん上の準位 − その下の準位（この形には教科書で決まった Δ の定義がないので目安です）",
+                       "Δ = highest level − the level below it (only a guide: textbooks give no fixed definition of Δ for this shape)"),
             "lower": [low], "upper": [up], "e_lower_ev": E[low], "e_upper_ev": E[up],
             "lower_name": dlv[low]["label_irrep"], "upper_name": dlv[up]["label_irrep"],
             "lower_orbitals": list(dlv[low]["orbitals"]), "upper_orbitals": list(dlv[up]["orbitals"]),
@@ -562,7 +579,9 @@ def analyze(arrays, scf, sym, symbols, coords, point_group, frag=None, frag_stor
     ao_l = np.asarray(arrays["ao_l"])
     dmask = (ao_atom == m) & (ao_l == "d")
     if not dmask.any():
-        raise LigandFieldError("no_d_basis", "金属の基底関数に d 関数がありません．基底を変えて SCF をやり直してください．")
+        raise LigandFieldError("no_d_basis", tr("金属の基底関数に d 関数がありません．基底を変えて SCF をやり直してください．",
+                                             "The basis set has no d functions on the metal. Change the basis set and run the "
+                                             "SCF again."))
     Sh = _sqrt_overlap(S)
     expect = d_irreps(sym)
     settings = scf.get("settings") or {}
@@ -648,10 +667,11 @@ def analyze(arrays, scf, sym, symbols, coords, point_group, frag=None, frag_stor
         for lv, c in zip(dlv, classes or [None] * len(dlv)):
             lv["set"] = c
             # lowered symmetry with an octahedral shell: which textbook set the level comes from
-            lv["parent"] = (names[0] if c[0] == "t" else names[1]).split()[0] if (lowered and csrc == "shape" and c and len(set(c)) == 1) else None
+            lv["parent"] = (names[0] if c[0] == "t" else names[1]).split()[0].split("-")[0] if (lowered and csrc == "shape" and c and len(set(c)) == 1) else None
             if c and not lv["irrep"] and len(set(c)) == 1:
                 # no irrep label (Th, symmetry-broken SCF): name the level by its set
-                lv["label_irrep"] = f"{names[0] if c[0] == 't' else names[1]}（{lv['label_irrep']}）"
+                nm = names[0] if c[0] == "t" else names[1]
+                lv["label_irrep"] = tr(f"{nm}（{lv['label_irrep']}）", f"{nm} ({lv['label_irrep']})")
         delta = _delta(dlv, point_group, cn, planar, classes, csrc, lowered) if sel["matched"] is not False else None
         if delta:
             occ_of = {o["index"]: o["occ"] for o in orbs}
@@ -719,12 +739,14 @@ CH_NAME = {"alpha": "α", "beta": "β", "restricted": ""}
 
 
 def _sp(name):
-    """'t2g' -> 't2g ' and 'eg 型' -> 'eg 型' (a space only after Latin text)."""
-    return name if (name.endswith("型") or name.endswith("由来")) else name + " "
+    """'t2g' -> 't2g ' and 'eg 型' -> 'eg 型' (a space only after Latin text); in English the name as it is."""
+    return tr(name if (name.endswith("型") or name.endswith("由来")) else name + " ", name)
 
 
 def _occ_text(name, n):
-    return f"{_sp(name)}は空" if n < 1e-6 else f"{_sp(name)}に {n:g} 電子"
+    if n < 1e-6:
+        return tr(f"{_sp(name)}は空", f"{_sp(name)}: empty")
+    return tr(f"{_sp(name)}に {n:g} 電子", f"{_sp(name)}: {n:g} {plural(n, 'electron', 'electrons')}")
 
 
 SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -734,8 +756,12 @@ def _sup(n):
     return "" if n is None else str(n).translate(SUP)
 
 
+def _el(n):
+    return plural(n, "electron", "electrons")
+
+
 def _mo_list(orbs):
-    return "・".join(str(i) for i in orbs)
+    return tr("・", ", ").join(str(i) for i in orbs)
 
 
 def _shell_full(res):
@@ -750,40 +776,57 @@ def warnings(res, scf):
     out = []
     f = res.get("formal")
     if f and f.get("d_count") is None:
-        out.append(f"金属を {f['ion']} とすると d 電子の数が 0〜10 の範囲に入りません（{f['ion']} はありえない酸化数です）．"
-                   "分子全体の電荷（左の「電荷」）と配位子の電荷を確かめてください．")
+        out.append(tr(f"金属を {f['ion']} とすると d 電子の数が 0〜10 の範囲に入りません（{f['ion']} はありえない酸化数です）．"
+                      "分子全体の電荷（左の「電荷」）と配位子の電荷を確かめてください．",
+                      f"With {f['ion']} as the metal ion, the number of d electrons is outside the range 0 to 10 ({f['ion']} is "
+                      'an impossible oxidation state). Check the charge of the molecule ("Charge" on the left) and the charges '
+                      "of the ligands."))
     for c in res["channels"]:
         d = c["delta"]
-        pre = f"{CH_NAME[c['channel']]} スピン: " if res["unrestricted"] else ""
+        pre = tr(f"{CH_NAME[c['channel']]} スピン: ", f"{CH_NAME[c['channel']]} spin: ") if res["unrestricted"] else ""
         if d and d.get("inverted"):
-            out.append(f"{pre}準位の順序が結晶場理論の予想と逆です．{_sp(d['upper_name'])}が {_sp(d['lower_name'])}より "
-                       f"{abs(d['ev']):.2f} eV 下にあるので，{d['label']} = {_fmt_ev(d['ev'])} eV と負の値で示します．")
+            out.append(tr(f"{pre}準位の順序が結晶場理論の予想と逆です．{_sp(d['upper_name'])}が {_sp(d['lower_name'])}より "
+                          f"{abs(d['ev']):.2f} eV 下にあるので，{d['label']} = {_fmt_ev(d['ev'])} eV と負の値で示します．",
+                          f"{pre}The order of the levels is opposite to the prediction of crystal-field theory. {_sp(d['upper_name'])} "
+                          f"lies {abs(d['ev']):.2f} eV below {_sp(d['lower_name'])}, so the value is given as negative: "
+                          f"{d['label']} = {_fmt_ev(d['ev'])} eV."))
     for c in res["channels"]:
         b = c.get("symmetry_broken")
         if b:
-            pre = f"{CH_NAME[c['channel']]} スピンの " if res["unrestricted"] else ""
-            out.append(f"{pre}SCF の解が分子の対称性を壊しています: 本来同じエネルギーの {b['set']}（{b['count']} 個）が "
-                       f"{b['spread_ev']:.2f} eV の幅に分かれています．"
-                       + ("α と β を比べて読むか，" if res["unrestricted"] else "")
-                       + "対称性を意識して下げた構造（たとえば少しひずませた構造）で計算し直してください．")
+            pre = tr(f"{CH_NAME[c['channel']]} スピンの ", f"{CH_NAME[c['channel']]} spin: ") if res["unrestricted"] else ""
+            out.append(tr(f"{pre}SCF の解が分子の対称性を壊しています: 本来同じエネルギーの {b['set']}（{b['count']} 個）が "
+                          f"{b['spread_ev']:.2f} eV の幅に分かれています．",
+                          f"{pre}The SCF solution breaks the symmetry of the molecule: the {b['count']} {b['set']} orbitals, which "
+                          f"should have the same energy, are spread over {b['spread_ev']:.2f} eV. ")
+                       + (tr("α と β を比べて読むか，", "Compare α and β when you read the values, or run the calculation again ")
+                          if res["unrestricted"] else tr("", "Run the calculation again "))
+                       + tr("対称性を意識して下げた構造（たとえば少しひずませた構造）で計算し直してください．",
+                            "with a structure whose symmetry is lowered on purpose (e.g. a slightly distorted one)."))
     for c in res["channels"]:
-        pre = f"{CH_NAME[c['channel']]} スピン: " if res["unrestricted"] else ""
+        pre = tr(f"{CH_NAME[c['channel']]} スピン: ", f"{CH_NAME[c['channel']]} spin: ") if res["unrestricted"] else ""
         if c.get("count_matched") is False:
-            ion = (f or {}).get("ion", "金属")
-            out.append(f"{pre}d の割合が大きい準位をどう選んでも，その電子の数が {ion} の d 電子の数"
-                       f"（{c['target_electrons']} 個）と合いません（d の割合がいちばん大きい 5 個の軌道には "
-                       f"{c['electrons']:g} 個）．配位子が電子を出し入れしている（酸化数が決まらない配位子）か，"
-                       "SCF が d 以外の軌道に電子が入った別の電子配置に収束したか，"
-                       "分子全体の電荷やスピンの入力が違う可能性があります．そのため Δ は示しません"
-                       + ("（α と β は同じ d 殻を表すので，電子の数が合うほうのスピンの Δ も示しません）．"
-                          if any(x.get("delta_withheld") for x in res["channels"]) else "．"))
+            ion = (f or {}).get("ion", tr("金属", "the metal"))
+            out.append(tr(f"{pre}d の割合が大きい準位をどう選んでも，その電子の数が {ion} の d 電子の数"
+                          f"（{c['target_electrons']} 個）と合いません（d の割合がいちばん大きい 5 個の軌道には "
+                          f"{c['electrons']:g} 個）．配位子が電子を出し入れしている（酸化数が決まらない配位子）か，"
+                          "SCF が d 以外の軌道に電子が入った別の電子配置に収束したか，"
+                          "分子全体の電荷やスピンの入力が違う可能性があります．そのため Δ は示しません",
+                          f"{pre}No choice of levels with a large d share holds the number of d electrons of {ion} "
+                          f"({c['target_electrons']}); the 5 orbitals with the largest d share hold {c['electrons']:g}. "
+                          "Possible reasons: the ligands take or give electrons (ligands that leave the oxidation state undefined), "
+                          "the SCF converged to another configuration with electrons in orbitals other than d, or the charge or "
+                          "spin entered for the molecule is wrong. Therefore no Δ is given")
+                       + (tr("（α と β は同じ d 殻を表すので，電子の数が合うほうのスピンの Δ も示しません）．",
+                             " (α and β describe the same d shell, so the Δ of the spin whose electron count does match is not "
+                             "given either).")
+                          if any(x.get("delta_withheld") for x in res["channels"]) else tr("．", ".")))
         for cv in c.get("covalent") or []:
             a, b = cv["chosen"], cv["partner"]
             nm = cv["irrep"]
-            ion = (f or {}).get("ion", "金属")
+            ion = (f or {}).get("ion", tr("金属", "the metal"))
             n = (f or {}).get("d_count")
             if cv["partner_below"]:
-                out.append(
+                out.append(tr(
                     f"{pre}{_sp(nm)}では，d の割合がいちばん大きいのは電子の入った結合性の準位"
                     f"（MO {_mo_list(b['orbitals'])}，{_fmt_ev(b['energy_ev'])} eV，d {_pct(b['d_weight'])}，{b['electrons']:g} 電子）で，"
                     f"{ion} の d{_sup(n)} に合うように選んだ反結合性の準位（MO {_mo_list(a['orbitals'])}，"
@@ -791,21 +834,38 @@ def warnings(res, scf):
                     "d の性格が結合性の軌道に移っていて，いちばん外側（フロンティア）の反結合性の軌道は主に配位子でできています．"
                     "金属–配位子の結合が強く共有結合的で，単純な配位子場（結晶場）の描き方が成り立つ限界です"
                     "（高い酸化数の後周期の金属，たとえば Au(III) や Cu(III) で知られる「逆転した配位子場」）．"
-                    f"Δ は d{_sup(n)} の電子の数に合う反結合性の準位で計算しています．")
+                    f"Δ は d{_sup(n)} の電子の数に合う反結合性の準位で計算しています．",
+                    f"{pre}In {_sp(nm)}, the level with the largest d share is the occupied bonding level (MO {_mo_list(b['orbitals'])}, "
+                    f"{_fmt_ev(b['energy_ev'])} eV, d {_pct(b['d_weight'])}, {b['electrons']:g} {_el(b['electrons'])}). The antibonding "
+                    f"level chosen to match d{_sup(n)} of {ion} (MO {_mo_list(a['orbitals'])}, {_fmt_ev(a['energy_ev'])} eV, "
+                    f"d {_pct(a['d_weight'])}, {a['electrons']:g} {_el(a['electrons'])}) has less d. The d character has moved into the "
+                    "bonding orbital, and the outermost (frontier) antibonding orbital is made mainly of the ligands. The "
+                    "metal–ligand bond is strongly covalent, at the limit where the simple ligand-field (crystal-field) picture "
+                    'holds (the "inverted ligand field" known for late transition metals in high oxidation states, e.g. Au(III) '
+                    f"or Cu(III)). Δ is calculated with the antibonding level that matches the d{_sup(n)} electron count."))
             else:
-                out.append(
+                out.append(tr(
                     f"{pre}{_sp(nm)}では，d の割合がいちばん大きい準位（MO {_mo_list(b['orbitals'])}，{_fmt_ev(b['energy_ev'])} eV，"
                     f"d {_pct(b['d_weight'])}，{b['electrons']:g} 電子）ではなく，{ion} の d{_sup(n)} に合う準位"
                     f"（MO {_mo_list(a['orbitals'])}，{_fmt_ev(a['energy_ev'])} eV，d {_pct(a['d_weight'])}，{a['electrons']:g} 電子）"
-                    "を d の準位としました．d の性格が 2 つの準位に分かれていて，単純な配位子場の描き方が成り立つ限界です．")
+                    "を d の準位としました．d の性格が 2 つの準位に分かれていて，単純な配位子場の描き方が成り立つ限界です．",
+                    f"{pre}In {_sp(nm)}, the level that matches d{_sup(n)} of {ion} (MO {_mo_list(a['orbitals'])}, "
+                    f"{_fmt_ev(a['energy_ev'])} eV, d {_pct(a['d_weight'])}, {a['electrons']:g} {_el(a['electrons'])}) was taken as the "
+                    f"d level, not the level with the largest d share (MO {_mo_list(b['orbitals'])}, {_fmt_ev(b['energy_ev'])} eV, "
+                    f"d {_pct(b['d_weight'])}, {b['electrons']:g} {_el(b['electrons'])}). The d character is divided between two "
+                    "levels, at the limit where the simple ligand-field picture holds."))
     if _shell_full(res):
         hs = [c["homo_ev"] for c in res["channels"] if c["homo_ev"] is not None]
         tops = [c["levels"][-1]["energy_ev"] for c in res["channels"] if c["levels"]]
         deep = ""
         if hs and tops and max(tops) < max(hs) - 1.0:
-            deep = f"d の準位は HOMO より {max(hs) - max(tops):.1f} eV 以上深く，"
-        out.append(f"d 軌道が 10 個の電子ですべて満たされた（d¹⁰）錯体です．{deep}d–d 遷移は起こらないので，"
-                   "この差はふつうの意味の配位子場分裂ではありません（満たされた d と配位子の軌道の混ざり方で決まる差です）．")
+            deep = tr(f"d の準位は HOMO より {max(hs) - max(tops):.1f} eV 以上深く，",
+                      f"The d levels lie at least {max(hs) - max(tops):.1f} eV below the HOMO. ")
+        out.append(tr(f"d 軌道が 10 個の電子ですべて満たされた（d¹⁰）錯体です．{deep}d–d 遷移は起こらないので，"
+                      "この差はふつうの意味の配位子場分裂ではありません（満たされた d と配位子の軌道の混ざり方で決まる差です）．",
+                      f"In this complex the d orbitals are completely filled with 10 electrons (d¹⁰). {deep}No d–d transition is "
+                      "possible, so this difference is not a ligand-field splitting in the usual sense (it is determined by how "
+                      "the filled d orbitals mix with the ligand orbitals)."))
     return out
 
 
@@ -824,45 +884,72 @@ def _dd_band_hint(res):
     spin = int(res["settings"].get("spin", 0))
     octa = (res["point_group"] in OCT_GROUPS or res.get("octahedral_shell")) and res["coordination"] == 6
     if octa and (n in (1, 3, 8, 9) or (n in (4, 6) and spin == 4)):
-        hs = "高スピンの " if n in (4, 6) else ""
-        return (f"この錯体（八面体の{hs} d{_sup(n)}）では，配位子場理論で最初のスピン許容の吸収帯のエネルギーが"
-                "そのまま Δo になります．")
+        hs = tr("高スピンの ", "high-spin ") if n in (4, 6) else ""
+        return tr(f"この錯体（八面体の{hs} d{_sup(n)}）では，配位子場理論で最初のスピン許容の吸収帯のエネルギーが"
+                  "そのまま Δo になります．",
+                  f"For this complex (octahedral {hs}d{_sup(n)}), ligand-field theory says that the energy of the first "
+                  "spin-allowed absorption band is equal to Δo. ")
     if octa and n == 5 and spin == 5:
-        return ("高スピンの d⁵ にはスピン許容の d–d 吸収帯がありません（d–d 遷移はすべてスピン禁制で，吸収はとても弱くなります）．")
-    return ("吸収帯のエネルギーと Δ の関係は，d 電子の数と電子配置によって違います（田辺–菅野ダイアグラムで読みます）．")
+        return tr("高スピンの d⁵ にはスピン許容の d–d 吸収帯がありません（d–d 遷移はすべてスピン禁制で，吸収はとても弱くなります）．",
+                  "High-spin d⁵ has no spin-allowed d–d absorption band (all d–d transitions are spin-forbidden and very weak). ")
+    return tr("吸収帯のエネルギーと Δ の関係は，d 電子の数と電子配置によって違います（田辺–菅野ダイアグラムで読みます）．",
+              "How the energies of the absorption bands relate to Δ depends on the number of d electrons and on their configuration "
+              "(read it from a Tanabe–Sugano diagram). ")
 
 
 def _caution_delta(res, scf, is_dft):
     kind = "Kohn–Sham" if is_dft else "Hartree–Fock"
-    exc = "実験（吸収スペクトル）と比べる Δ は，d–d 励起のエネルギーとして ⑥ 励起状態 や ⑨ CASSCF で求めます．"
+    exc = tr("実験（吸収スペクトル）と比べる Δ は，d–d 励起のエネルギーとして ⑥ 励起状態 や ⑨ CASSCF で求めます．",
+             "To compare Δ with experiment (absorption spectra), calculate it as a d–d excitation energy with ⑥ Excited states "
+             "or ⑨ CASSCF.")
     if res["unrestricted"]:
         parts = []
         for c in res["channels"]:
             d = c["delta"]
             if d:
-                parts.append(f"{CH_NAME[c['channel']]} スピンは {d['label']} = {_fmt_ev(d['ev'])} eV"
-                             f"（{_occ_text(d['lower_name'], d['lower_electrons'])}，{_occ_text(d['upper_name'], d['upper_electrons'])}）")
+                parts.append(tr(f"{CH_NAME[c['channel']]} スピンは {d['label']} = {_fmt_ev(d['ev'])} eV"
+                                f"（{_occ_text(d['lower_name'], d['lower_electrons'])}，{_occ_text(d['upper_name'], d['upper_electrons'])}）",
+                                f"{CH_NAME[c['channel']]} spin {d['label']} = {_fmt_ev(d['ev'])} eV "
+                                f"({_occ_text(d['lower_name'], d['lower_electrons'])}, {_occ_text(d['upper_name'], d['upper_electrons'])})"))
         name = "UKS" if is_dft else "UHF"
-        head = (f"非制限（{name}）の計算なので，1 つの Δ ではなく α と β の値を並べて示します: " + "，".join(parts) + "．"
-                if parts else f"非制限（{name}）の計算です．Δ は示していません（上の注意を見てください）．")
-        t = (head + "どちらの値も配位子場理論の Δ ではありません．占有された d 準位は，同じスピンの d 電子との交換相互作用で"
-             "大きく下がっています（交換分裂．α と β の値が大きく違う主な理由です）．空の準位は仮想軌道で，そのエネルギーは"
-             "電子を 1 個足したときの準位を表し，占有された d 電子からの反発も受けています．表と図はこれらを"
-             "軌道エネルギーの差としてそのまま示しています．"
-             "吸収スペクトルと比べる Δ は d–d 励起のエネルギーです．" + _dd_band_hint(res) +
-             "⑥ 励起状態 や ⑨ CASSCF で求めます．")
+        head = (tr(f"非制限（{name}）の計算なので，1 つの Δ ではなく α と β の値を並べて示します: ",
+                   f"This is an unrestricted ({name}) calculation, so the values of α and β are given side by side instead of a "
+                   "single Δ: ") + tr("，", ", ").join(parts) + tr("．", ". ")
+                if parts else tr(f"非制限（{name}）の計算です．Δ は示していません（上の注意を見てください）．",
+                                 f"This is an unrestricted ({name}) calculation. No Δ is given (see the warning above). "))
+        t = (head + tr("どちらの値も配位子場理論の Δ ではありません．占有された d 準位は，同じスピンの d 電子との交換相互作用で"
+                       "大きく下がっています（交換分裂．α と β の値が大きく違う主な理由です）．空の準位は仮想軌道で，そのエネルギーは"
+                       "電子を 1 個足したときの準位を表し，占有された d 電子からの反発も受けています．表と図はこれらを"
+                       "軌道エネルギーの差としてそのまま示しています．"
+                       "吸収スペクトルと比べる Δ は d–d 励起のエネルギーです．",
+                       "Neither value is the Δ of ligand-field theory. The occupied d levels are lowered strongly by the exchange "
+                       "interaction with the d electrons of the same spin (exchange splitting, the main reason why the values of α "
+                       "and β differ so much). The empty levels are virtual orbitals: their energies represent the levels for one "
+                       "added electron, which is also repelled by the d electrons already present. The table and the diagram show "
+                       "these orbital energy differences as they are. The Δ to compare with absorption spectra is a d–d "
+                       "excitation energy. ") + _dd_band_hint(res) +
+             tr("⑥ 励起状態 や ⑨ CASSCF で求めます．", "Calculate it with ⑥ Excited states or ⑨ CASSCF."))
         return t
     d = res["channels"][0]["delta"]
     if d:
-        t = (f"この {d['label']} = {_fmt_ev(d['ev'])} eV（{_fmt_cm(d['cm1'])} cm⁻¹）は {kind} 軌道のエネルギーの差です．"
-             "吸収スペクトル（d–d 遷移）から求める分光学的な Δ と同じではありません（電子が移るときの電子間反発の変化などが入っていません）．")
+        t = tr(f"この {d['label']} = {_fmt_ev(d['ev'])} eV（{_fmt_cm(d['cm1'])} cm⁻¹）は {kind} 軌道のエネルギーの差です．"
+               "吸収スペクトル（d–d 遷移）から求める分光学的な Δ と同じではありません（電子が移るときの電子間反発の変化などが入っていません）．",
+               f"This {d['label']} = {_fmt_ev(d['ev'])} eV ({_fmt_cm(d['cm1'])} cm⁻¹) is a difference of {kind} orbital energies. It is "
+               "not the same as the spectroscopic Δ from absorption spectra (d–d transitions): effects such as the change of the "
+               "electron–electron repulsion when an electron moves are not included. ")
     else:
-        t = f"軌道のエネルギーの差（{kind}）は，吸収スペクトル（d–d 遷移）から求める分光学的な Δ と同じではありません．"
+        t = tr(f"軌道のエネルギーの差（{kind}）は，吸収スペクトル（d–d 遷移）から求める分光学的な Δ と同じではありません．",
+               f"A difference of orbital energies ({kind}) is not the same as the spectroscopic Δ from absorption spectra (d–d "
+               "transitions). ")
     if res["open_shell"]:
         name = "ROKS" if is_dft else "ROHF"
-        t += (f"この計算は制限開殻（{name}）です．PySCF の {name} の軌道エネルギーは，α と β のフォック行列の平均"
-              "（Roothaan の有効フォック行列の対角ブロック）の固有値です．開殻のフォック演算子の決め方は一通りではなく，"
-              "決め方を変えると，とくに一部だけ占有された準位のエネルギーが変わります．この Δ はその決め方による目安です．")
+        t += tr(f"この計算は制限開殻（{name}）です．PySCF の {name} の軌道エネルギーは，α と β のフォック行列の平均"
+                "（Roothaan の有効フォック行列の対角ブロック）の固有値です．開殻のフォック演算子の決め方は一通りではなく，"
+                "決め方を変えると，とくに一部だけ占有された準位のエネルギーが変わります．この Δ はその決め方による目安です．",
+                f"This is a restricted open-shell ({name}) calculation. The {name} orbital energies of PySCF are the eigenvalues of "
+                "the average of the α and β Fock matrices (the diagonal blocks of Roothaan's effective Fock matrix). The Fock "
+                "operator of an open shell is not defined uniquely, and another definition changes the energies, above all those "
+                "of the partly occupied levels. This Δ is a guide that depends on the definition. ")
     return t + exc
 
 
@@ -875,39 +962,59 @@ def _caution_charge(res, scf):
     if solvent != "none":
         from . import environment
         lab = next((s[1] for s in environment.SOLVENTS if s[0] == solvent), solvent)
-        t = f"溶媒（{lab}，連続誘電体モデル PCM）の効果を入れて計算しています．"
+        t = tr(f"溶媒（{lab}，連続誘電体モデル PCM）の効果を入れて計算しています．",
+               f"The calculation includes the effect of a solvent ({lab}, polarizable continuum model PCM). ")
         if q != 0:
-            t += f"電荷 {qs} の錯イオンでも，周りの溶媒が電荷を安定化するので，気相のような軌道エネルギー全体の大きなずれはありません"
-            t += f"（HOMO {_fmt_ev(homo)} eV）．" if homo is not None else "．"
-        return t + "Δ のような差は，溶媒を入れても入れなくてもあまり変わらない量です．"
+            t += tr(f"電荷 {qs} の錯イオンでも，周りの溶媒が電荷を安定化するので，気相のような軌道エネルギー全体の大きなずれはありません",
+                    f"The complex ion has the charge {qs}, but the surrounding solvent stabilizes it, so the orbital energies are not "
+                    "shifted strongly as a whole, as they would be in the gas phase")
+            t += tr(f"（HOMO {_fmt_ev(homo)} eV）．", f" (HOMO {_fmt_ev(homo)} eV). ") if homo is not None else tr("．", ". ")
+        return t + tr("Δ のような差は，溶媒を入れても入れなくてもあまり変わらない量です．",
+                      "A difference such as Δ changes little with or without the solvent.")
     if q < 0:
-        t = f"この錯イオンは電荷 {qs} の陰イオンで，気相（周りに何もない状態）で計算しています．気相の陰イオンでは軌道エネルギーが全体に上にずれ"
+        t = tr(f"この錯イオンは電荷 {qs} の陰イオンで，気相（周りに何もない状態）で計算しています．気相の陰イオンでは軌道エネルギーが全体に上にずれ",
+               f"This complex ion is an anion with the charge {qs}, calculated in the gas phase (nothing around it). In the gas phase "
+               "all orbital energies of an anion are shifted up")
         if homo is not None and homo > 0:
-            t += f"，HOMO が {homo:+.2f} eV と正になっています（電子が束縛されていない）．"
+            t += tr(f"，HOMO が {homo:+.2f} eV と正になっています（電子が束縛されていない）．",
+                    f", and here the HOMO energy is positive, {homo:+.2f} eV (the electrons are not bound). ")
         else:
-            t += "，正になることもあります．"
-        return t + ("結晶や溶液では周りの陽イオンや溶媒が安定化します（左の「溶媒」を設定すると入れられます）．"
-                    "Δ のような差はこのずれの影響を受けにくい量です．")
+            t += tr("，正になることもあります．", " and can even become positive. ")
+        return t + tr("結晶や溶液では周りの陽イオンや溶媒が安定化します（左の「溶媒」を設定すると入れられます）．"
+                      "Δ のような差はこのずれの影響を受けにくい量です．",
+                      "In a crystal or a solution the surrounding cations or the solvent stabilize it (to include a solvent, set "
+                      '"Solvent" on the left). A difference such as Δ is affected little by this shift.')
     if q > 0:
-        return (f"この錯イオンは電荷 {qs} の陽イオンで，気相で計算しているので，軌道エネルギーが全体に下にずれています．"
-                "Δ のような差はこのずれの影響を受けにくい量です．")
-    return "この分子は中性なので，気相でも軌道エネルギー全体の大きなずれはありません．"
+        return tr(f"この錯イオンは電荷 {qs} の陽イオンで，気相で計算しているので，軌道エネルギーが全体に下にずれています．"
+                  "Δ のような差はこのずれの影響を受けにくい量です．",
+                  f"This complex ion is a cation with the charge {qs}, calculated in the gas phase, so all orbital energies are "
+                  "shifted down. A difference such as Δ is affected little by this shift.")
+    return tr("この分子は中性なので，気相でも軌道エネルギー全体の大きなずれはありません．",
+              "This molecule is neutral, so its orbital energies are not shifted strongly as a whole even in the gas phase.")
 
 
 def _caution_method(res, is_dft):
     st = res.get("settings") or {}
     if is_dft:
         xc = res.get("theory_label") or str(st.get("xc", "")).upper()
-        t = (f"Kohn–Sham 軌道のエネルギーの差は汎関数（{xc}）によって変わります．"
-             "別の汎関数でも計算して比べると，値の幅の目安がわかります．")
+        t = tr(f"Kohn–Sham 軌道のエネルギーの差は汎関数（{xc}）によって変わります．"
+               "別の汎関数でも計算して比べると，値の幅の目安がわかります．",
+               f"Differences of Kohn–Sham orbital energies depend on the functional ({xc}). Calculate with another functional too "
+               "and compare, to get an idea of the range of values.")
     else:
-        t = ("Hartree–Fock では空軌道のエネルギーが高めに出る（電子相関も入っていない）ので，"
-             "空の準位を含む Δ は大きめになりがちです．")
+        t = tr("Hartree–Fock では空軌道のエネルギーが高めに出る（電子相関も入っていない）ので，"
+               "空の準位を含む Δ は大きめになりがちです．",
+               "Hartree-Fock gives virtual orbital energies that are too high (and has no electron correlation), so a Δ that "
+               "involves empty levels tends to be too large.")
     if (st.get("dispersion") or "none") != "none":
         if is_dft and str(st.get("xc", "")).lower().startswith("wb97x"):
-            t += "分散力補正 D3(BJ) を使うと ωB97X は D3(BJ) 用の汎関数に替わるので，軌道と Δ も少し変わります．"
+            t += tr("分散力補正 D3(BJ) を使うと ωB97X は D3(BJ) 用の汎関数に替わるので，軌道と Δ も少し変わります．",
+                    " With the dispersion correction D3(BJ), ωB97X is replaced by the functional made for D3(BJ), so the orbitals "
+                    "and Δ also change a little.")
         else:
-            t += "分散力補正 D3(BJ) は SCF のエネルギーに後から足す項なので，軌道と Δ は補正なしと同じです．"
+            t += tr("分散力補正 D3(BJ) は SCF のエネルギーに後から足す項なので，軌道と Δ は補正なしと同じです．",
+                    " The dispersion correction D3(BJ) is a term added to the SCF energy afterwards, so the orbitals and Δ are the "
+                    "same as without it.")
     return t
 
 
@@ -920,27 +1027,35 @@ def _caution_composition(res):
     if not ch["levels"]:
         return ""
     per = res["metal"]["period"]
-    pre = f"{CH_NAME[ch['channel']]} スピンの " if res["unrestricted"] else ""
+    pre = tr(f"{CH_NAME[ch['channel']]} スピンの ", f"{CH_NAME[ch['channel']]} spin: ") if res["unrestricted"] else ""
     lines = []
     for lv in reversed(ch["levels"]):
         c = lv["composition"]
         nm = lv["label_irrep"]
-        t = (f"{nm}（{lv['degeneracy']} 個）は金属 d {_pct(c['metal_d'])}，金属 s・p {_pct(c['metal_sp'])}，"
-             f"配位子 {_pct(c['ligand'])}（σ 型 {_pct(c['ligand_sigma'])}，π 型 {_pct(c['ligand_pi'])}）")
+        t = tr(f"{nm}（{lv['degeneracy']} 個）は金属 d {_pct(c['metal_d'])}，金属 s・p {_pct(c['metal_sp'])}，"
+               f"配位子 {_pct(c['ligand'])}（σ 型 {_pct(c['ligand_sigma'])}，π 型 {_pct(c['ligand_pi'])}）",
+               f"{nm} ({lv['degeneracy']} {plural(lv['degeneracy'], 'orbital', 'orbitals')}): metal d {_pct(c['metal_d'])}, metal "
+               f"s and p {_pct(c['metal_sp'])}, ligands {_pct(c['ligand'])} (σ type {_pct(c['ligand_sigma'])}, π type "
+               f"{_pct(c['ligand_pi'])})")
         lig = c["ligand"]
         if lig >= 0.05:
             if c["ligand_pi"] >= 2 * c["ligand_sigma"]:
-                t += f"で，配位子の混ざりは主に π 型です（金属–配位子の π 結合{_pi_kind(res)}）"
+                t += tr(f"で，配位子の混ざりは主に π 型です（金属–配位子の π 結合{_pi_kind(res)}）",
+                        f"; the ligand part is mainly of π type (metal–ligand π interaction{_pi_kind(res)})")
             elif c["ligand_sigma"] >= 2 * c["ligand_pi"]:
-                t += "で，配位子の混ざりは主に σ 型です（金属–配位子の σ 結合）"
+                t += tr("で，配位子の混ざりは主に σ 型です（金属–配位子の σ 結合）",
+                        "; the ligand part is mainly of σ type (metal–ligand σ interaction)")
             else:
-                t += "で，配位子の σ 型と π 型の両方が混ざっています"
+                t += tr("で，配位子の σ 型と π 型の両方が混ざっています", "; both σ and π types of the ligands are mixed in")
         if c["metal_sp"] >= 0.03:
             which = f"{per}s" if c["metal_s"] >= c["metal_p"] else f"{per}p"
-            t += f"．金属の s・p が混ざるのは，{nm} が金属の {which} と同じ既約表現だからです"
-        lines.append(t + "．")
-    return (f"{pre}d の準位の中身（Löwdin の重み．σ 型 = 配位子の原子の s と金属の方を向いた p，"
-            "π 型 = 金属の方向に垂直な p）: " + "".join(lines))
+            t += tr(f"．金属の s・p が混ざるのは，{nm} が金属の {which} と同じ既約表現だからです",
+                    f". Metal s and p mix in because {nm} has the same irreducible representation as the metal {which}")
+        lines.append(t + tr("．", ". "))
+    return (tr(f"{pre}d の準位の中身（Löwdin の重み．σ 型 = 配位子の原子の s と金属の方を向いた p，"
+               "π 型 = 金属の方向に垂直な p）: ",
+               f"{pre}Composition of the d levels (Löwdin weights; σ type = s of the ligand atoms and p pointing toward the metal, "
+               "π type = p perpendicular to the direction of the metal): ") + "".join(lines)).strip()
 
 
 def _pi_kind(res):
@@ -948,26 +1063,34 @@ def _pi_kind(res):
     back-donation into the π* of CO / CN⁻ (carbon donors)."""
     el = {res["symbols"][j] for j in res["donors"]} if res.get("symbols") else set()
     if el and el <= {"C"}:
-        return "．金属の d から配位子（CO，CN⁻ など）の π* への逆供与"
+        return tr("．金属の d から配位子（CO，CN⁻ など）の π* への逆供与",
+                  "; back-donation from the metal d into π* of the ligands such as CO, CN⁻")
     if el and not (el & {"C"}):
-        return "．配位子の満たされた p から金属への π 供与"
+        return tr("．配位子の満たされた p から金属への π 供与", "; π donation from filled ligand p orbitals to the metal")
     return ""
 
 
 def notes(res):
     out = []
     if res["source"] == "fragment":
-        out.append("d の割合は，相互作用図（フラグメント解析）の金属イオンの d 軌道の重みです．"
-                   "これは Mulliken 型の割合（重なりの部分を半分ずつ分ける）なので，Löwdin の値（表に並べて示します）や"
-                   "その軌道の金属全体の割合より大きくなることがあります．")
+        out.append(tr("d の割合は，相互作用図（フラグメント解析）の金属イオンの d 軌道の重みです．"
+                      "これは Mulliken 型の割合（重なりの部分を半分ずつ分ける）なので，Löwdin の値（表に並べて示します）や"
+                      "その軌道の金属全体の割合より大きくなることがあります．",
+                      "The d share is the weight of the d orbitals of the metal ion in the interaction diagram (fragment analysis). "
+                      "It is a Mulliken-type share (the overlap part is divided equally), so it can be larger than the Löwdin value "
+                      "(shown next to it in the table) or than the share of the whole metal in that orbital."))
     else:
-        out.append("d の割合は，金属の d 基底関数への Löwdin の重み（状態密度と同じ方法）です．")
+        out.append(tr("d の割合は，金属の d 基底関数への Löwdin の重み（状態密度と同じ方法）です．",
+                      "The d share is the Löwdin weight on the d basis functions of the metal (the same method as in the density of "
+                      "states)."))
     for ch in res["channels"]:
         if ch["selection"] != "irreps":
-            out.append("既約表現のラベルがそろっていないため，d の割合が大きい順に 5 個の軌道を選びました．")
+            out.append(tr("既約表現のラベルがそろっていないため，d の割合が大きい順に 5 個の軌道を選びました．",
+                          "The irrep labels are incomplete, so the 5 orbitals with the largest d shares were chosen."))
             break
     if res["unrestricted"]:
-        out.append("非制限（UHF / UKS）の計算なので，α スピンと β スピンの軌道を別々に示します．")
+        out.append(tr("非制限（UHF / UKS）の計算なので，α スピンと β スピンの軌道を別々に示します．",
+                      "This is an unrestricted (UHF / UKS) calculation, so the α spin and β spin orbitals are shown separately."))
     return out
 
 

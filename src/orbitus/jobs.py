@@ -34,7 +34,8 @@ files only at interpreter exit (lib.NamedTemporaryFile forces delete=False there
 
 0.3.0: what a job kind runs comes from the registry (``jobkinds.py``, filled by
 ``features.load_all()``). The parent passes the kind's ``"package.module:function"`` to the
-worker, so every registered kind, old or new, goes through the machinery above.
+worker, so every registered kind, old or new, goes through the machinery above. The interface
+language of the server travels the same way (``options["language"]``, orbitus/i18n.py).
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ import threading
 import time
 import traceback
 
-from . import THREAD_VARS, __version__, jobkinds, sysinfo
+from . import THREAD_VARS, __version__, i18n, jobkinds, sysinfo
+from .i18n import Text, tr
 
 _CTX = mp.get_context("spawn")
 
@@ -371,13 +373,15 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
     (file for fd 1 / 2 and faulthandler), ``attempt``, ``kind_runner`` (0.3.0: the
     "module:function" of the job kind, looked up in the registry by the parent; without it
     the kind is looked up here after ``features.load_all()``), ``runner`` (the same form;
-    used by the tests to inject a job instead of the kind's code, the server never sets it).
+    used by the tests to inject a job instead of the kind's code, the server never sets it),
+    ``language`` (set first, before anything can produce a text).
 
     The feature modules and the runner's module are imported here, after the environment is
     set, so registrations made at import (settings, mean-field hooks) apply in the worker."""
     global _worker_conn
     _worker_conn = conn
     options = options or {}
+    i18n.set_language(i18n.normalize(options.get("language")) or i18n.DEFAULT_LANGUAGE)
     _start_capture(options.get("capture"), bool(options.get("safe_mode")))
     t0 = time.perf_counter()
     try:
@@ -397,7 +401,8 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
         try:
             lines = sysinfo.thread_plan_text(info)
         except Exception:  # noqa: BLE001
-            lines = ["この計算のスレッド数を決められませんでした．"]
+            lines = [tr("この計算のスレッド数を決められませんでした．",
+                        "The number of threads for this calculation could not be determined.")]
         th = info.get("threads") or {}
         commit = info.get("commit_available_mb")
         english = (f"worker: attempt {options.get('attempt', 1)}, "
@@ -415,7 +420,7 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
             emit("log", text=english)
         else:
             emit("log", text=english, worker=info)
-        emit("stage", text="計算の準備中…")
+        emit("stage", text=tr("計算の準備中…", "Preparing the calculation…"))
         payload = pickle.loads(payload_bytes) if isinstance(payload_bytes, (bytes, bytearray)) else payload_bytes
         if options.get("runner"):
             out = _resolve_runner(options["runner"])(payload, emit)
@@ -443,12 +448,14 @@ def _worker_main(kind, payload_bytes, conn, tmpdir=None, options=None):
     except BaseException as exc:  # noqa: BLE001
         code = getattr(exc, "code", None)
         message = getattr(exc, "message", None)
-        if not isinstance(code, str) or not message:
-            code, message = "calc_failed", "計算中にエラーが起きました．設定（基底，電荷，スピン）や構造を確認してください．"
+        if not isinstance(code, str) or not str(message or ""):
+            code, message = "calc_failed", tr(
+                "計算中にエラーが起きました．設定（基底，電荷，スピン）や構造を確認してください．",
+                "An error occurred during the calculation. Check the settings (basis set, charge, spin) and the structure.")
         detail = getattr(exc, "detail", "") or ""
-        tb = traceback.format_exc(limit=8)
+        tb = traceback_text(exc, 8)
         try:
-            _send(conn, ("error", {"code": code, "message": message,
+            _send(conn, ("error", {"code": code, "message": str(message),
                                    "detail": (detail + "\n" if detail else "") + tb}))
         except Exception:  # noqa: BLE001  (the parent is gone, or the pipe broke)
             pass
@@ -506,11 +513,29 @@ class PreviousJobEnding(Busy):
     (nothing is shown as running; the server answers with its own code)."""
 
 
+def traceback_text(exc, limit=None):
+    """``traceback.format_exc`` with file, line number and function, but without the quoted source
+    lines: they hold the texts of both languages. The packaged app has no source files and never
+    shows them, so both kinds of run give the same text. ``limit`` as in ``traceback``."""
+    out = traceback.TracebackException.from_exception(exc, limit=limit, lookup_lines=False)
+    todo, seen = [out], set()
+    while todo:
+        te = todo.pop()
+        if te is None or id(te) in seen:
+            continue
+        seen.add(id(te))
+        te.stack = traceback.StackSummary.from_list(
+            [traceback.FrameSummary(f.filename, f.lineno, f.name, lookup_line=False, line="") for f in te.stack])
+        todo += [te.__cause__, te.__context__, *(getattr(te, "exceptions", None) or ())]
+    return "".join(out.format())
+
+
 class Job:
     def __init__(self, job_id, kind, revision):
         self.id = job_id
         self.kind = kind
         self.revision = revision
+        self.language = i18n.get_language()   # of every worker of the job, also of a safe-mode retry
         self.status = "running"
         self.events = []
         self.result = None
@@ -567,14 +592,33 @@ class Job:
                     "error": self.error if self.status == "error" else None}
 
 
-RETRY_TEXT = "計算プロセスが異常終了したため，安全モード（1 スレッド）でやり直します．"
-SAFE_MODE_ON_TEXT = ("安全モード（1 スレッド）では計算プロセスが異常終了しませんでした．このアプリを閉じるまで，"
-                     "計算は安全モードで行います（速度は遅くなることがあります）．")
-SAFE_MODE_START_TEXT = "安全モード（1 スレッド）で計算します（この起動中に計算プロセスの異常終了があったため）．"
-JK_MEMORY_TEXT = "PySCF が作業用のメモリ（1 スレッドあたり約 3.2 GB の仮想メモリ）を確保できませんでした．"
-OTHER_MEMORY_TEXT = "メモリを確保できませんでした．"
-REMEDY_WINDOWS = "ほかのアプリを閉じるか，システムドライブ（C:）の空き容量を増やしてください（ページファイルを大きくできるように）．"
-REMEDY_OTHER = "ほかのアプリを閉じるか，小さい基底や小さい分子で試してください．"
+# str(...) of these at the moment of use
+RETRY_TEXT = Text("計算プロセスが異常終了したため，安全モード（1 スレッド）でやり直します．",
+                  "The calculation process ended abnormally. Trying again in safe mode (1 thread).")
+SAFE_MODE_ON_TEXT = Text("安全モード（1 スレッド）では計算プロセスが異常終了しませんでした．このアプリを閉じるまで，"
+                         "計算は安全モードで行います（速度は遅くなることがあります）．",
+                         "In safe mode (1 thread) the calculation process did not end abnormally. Until you close this app, "
+                         "calculations run in safe mode (they can be slower).")
+SAFE_MODE_START_TEXT = Text("安全モード（1 スレッド）で計算します（この起動中に計算プロセスの異常終了があったため）．",
+                            "Calculating in safe mode (1 thread), because a calculation process ended abnormally "
+                            "since the app was started.")
+JK_MEMORY_TEXT = Text("PySCF が作業用のメモリ（1 スレッドあたり約 3.2 GB の仮想メモリ）を確保できませんでした．",
+                      "PySCF could not allocate its working memory (about 3.2 GB of virtual memory per thread).")
+OTHER_MEMORY_TEXT = Text("メモリを確保できませんでした．", "Memory could not be allocated.")
+REMEDY_WINDOWS = Text("ほかのアプリを閉じるか，システムドライブ（C:）の空き容量を増やしてください（ページファイルを大きくできるように）．",
+                      "Close other apps, or free some space on the system drive (C:) so that the page file can grow.")
+REMEDY_OTHER = Text("ほかのアプリを閉じるか，小さい基底や小さい分子で試してください．",
+                    "Close other apps, or try a smaller basis set or a smaller molecule.")
+
+
+def _explanation(dec):
+    """Why the worker ended, in the current language (``sysinfo.decode_exit_code``; no full stop)."""
+    return tr(dec["ja"], dec.get("en") or dec["name"])
+
+
+def _sentence(text):
+    """``text`` as a sentence: a full stop, in English also a capital first letter."""
+    return tr(f"{text}．", f"{text[:1].upper()}{text[1:]}.")
 
 
 class JobManager:
@@ -635,15 +679,16 @@ class JobManager:
         except Exception as exc:  # noqa: BLE001
             self._finish(job, "error", error={
                 "code": "start_failed",
-                "message": "計算プロセスを開始できませんでした．アプリを再起動してください．",
-                "detail": f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=5)}"})
+                "message": tr("計算プロセスを開始できませんでした．アプリを再起動してください．",
+                              "The calculation process could not be started. Restart the app."),
+                "detail": f"{type(exc).__name__}: {exc}\n{traceback_text(exc, 5)}"})
             _remove_tmpdir(job.tmpdir)
             with self._lock:
                 if self.current is job:
                     self.current = None
             job.done.set()
             return job
-        events = [{"type": "log", "text": SAFE_MODE_START_TEXT}] if safe else []
+        events = [{"type": "log", "text": str(SAFE_MODE_START_TEXT)}] if safe else []
         pending = [att]
         if self._commit(job, att, events):
             pending.clear()
@@ -654,7 +699,8 @@ class JobManager:
         except Exception as exc:  # noqa: BLE001  (no thread could be started)
             self._finish(job, "error", error={
                 "code": "start_failed",
-                "message": "計算プロセスを開始できませんでした．アプリを再起動してください．",
+                "message": tr("計算プロセスを開始できませんでした．アプリを再起動してください．",
+                              "The calculation process could not be started. Restart the app."),
                 "detail": f"{type(exc).__name__}: {exc}"})
             self._end_job(job, pending)
         return job
@@ -667,7 +713,7 @@ class JobManager:
         reader, writer = _CTX.Pipe(duplex=False)
         jk = jobkinds.get(job.kind)
         opts = {"safe_mode": bool(safe), "capture": capture, "attempt": number, "runner": job.runner,
-                "kind_runner": jk.runner if jk is not None else None}
+                "kind_runner": jk.runner if jk is not None else None, "language": job.language}
         proc = _CTX.Process(target=_worker_main, args=(job.kind, job.payload_bytes, writer, job.tmpdir, opts),
                             daemon=True, name=f"orbitus-{job.id}-{job.kind}-{number}")
         try:
@@ -795,7 +841,7 @@ class JobManager:
                 # the safe-mode retry answered: keep safe mode for this app session
                 self.safe_mode = True
                 self.safe_mode_reason = job.deaths[-1]["summary"] if job.deaths else ""
-                self._add(job, {"type": "safe_mode", "text": SAFE_MODE_ON_TEXT, "reason": self.safe_mode_reason})
+                self._add(job, {"type": "safe_mode", "text": str(SAFE_MODE_ON_TEXT), "reason": self.safe_mode_reason})
                 sysinfo.append_log(f"job {job.id} ({job.kind}): the safe-mode retry answered; "
                                    f"safe mode stays on for this app session")
             if kind == "result":
@@ -805,8 +851,9 @@ class JobManager:
                 except Exception as exc:  # noqa: BLE001
                     self._finish(job, "error", error={
                         "code": "apply_failed",
-                        "message": "計算結果を取り込めませんでした（計算中に構造が変わった可能性があります）．",
-                        "detail": f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=5)}"})
+                        "message": tr("計算結果を取り込めませんでした（計算中に構造が変わった可能性があります）．",
+                                      "The result could not be stored (the structure may have changed during the calculation)."),
+                        "detail": f"{type(exc).__name__}: {exc}\n{traceback_text(exc, 5)}"})
                 return "answered"
             if kind == "error":
                 job.add_event({"type": "log", "text": "ERROR: " + str(data.get("detail", ""))[-2000:]})
@@ -825,7 +872,8 @@ class JobManager:
         if job.app_stopped:
             # not a death of its own: the app ended it because its message was unreadable
             dec = dict(dec, **{"class": "app_stopped", "name": "stopped by OrbiTUS: unreadable message",
-                               "ja": "計算プロセスから届いたデータを読めなかったため，アプリが計算プロセスを停止しました"})
+                               "ja": "計算プロセスから届いたデータを読めなかったため，アプリが計算プロセスを停止しました",  # i18n-ok: "en" below
+                               "en": "the app stopped the calculation process because the data it sent could not be read"})
         mem_end = sysinfo.memory_snapshot()
         tail = sysinfo.read_tail(job.capture, CAPTURE_TAIL_CHARS)
         alloc = sysinfo.allocation_failure(tail)
@@ -845,7 +893,7 @@ class JobManager:
             f"worker_died: job {job.id} ({job.kind}), attempt {job.attempt}, "
             f"{'safe mode' if job.safe_mode else 'normal mode'}",
             f"exit code: {code}{hexcode}{'' if generic else ' ' + dec['name']} [class {dec['class']}]",
-            f"explanation: {dec['ja']}",
+            f"explanation: {_explanation(dec)}",
         ]
         if alloc:
             lines.append("allocation failure in the output: "
@@ -874,21 +922,27 @@ class JobManager:
     def _death_error(self, job):
         last = job.deaths[-1]
         dec = last["decoded"]
+        why = _explanation(dec)
+        gap = tr("", " ")             # between two sentences
         if dec["class"] == "app_stopped":
-            msg = f"{dec['ja']}．"
+            msg = _sentence(why)
         else:
-            msg = f"計算プロセスが異常終了しました（{last['summary']}）．{dec['ja']}．"
+            msg = tr(f"計算プロセスが異常終了しました（{last['summary']}）．",
+                     f"The calculation process ended abnormally ({last['summary']}). ") + _sentence(why)
         if len(job.deaths) > 1:
-            msg += ("安全モード（1 スレッド）でのやり直しでも，計算プロセスから届いたデータを読めませんでした．"
-                    if dec["class"] == "app_stopped" else "安全モード（1 スレッド）でのやり直しも異常終了しました．")
+            msg += gap + (tr("安全モード（1 スレッド）でのやり直しでも，計算プロセスから届いたデータを読めませんでした．",
+                             "In the second attempt, in safe mode (1 thread), the data could not be read either.")
+                          if dec["class"] == "app_stopped" else
+                          tr("安全モード（1 スレッド）でのやり直しも異常終了しました．",
+                             "The second attempt, in safe mode (1 thread), also ended abnormally."))
         elif job.safe_mode:
-            msg += "（安全モードで計算していました．）"
+            msg += gap + tr("（安全モードで計算していました．）", "(The calculation was running in safe mode.)")
         allocs = [d.get("alloc") for d in job.deaths]
         if "jk" in allocs:
-            msg += JK_MEMORY_TEXT + (REMEDY_WINDOWS if sys.platform == "win32" else REMEDY_OTHER)
+            msg += f"{gap}{JK_MEMORY_TEXT}{gap}{REMEDY_WINDOWS if sys.platform == 'win32' else REMEDY_OTHER}"
         elif any(d["memory_suspected"] for d in job.deaths):
-            msg += OTHER_MEMORY_TEXT + (REMEDY_WINDOWS if sys.platform == "win32" else REMEDY_OTHER)
-        msg += "詳しい情報は「ログ」タブにあります．"
+            msg += f"{gap}{OTHER_MEMORY_TEXT}{gap}{REMEDY_WINDOWS if sys.platform == 'win32' else REMEDY_OTHER}"
+        msg += gap + tr("詳しい情報は「ログ」タブにあります．", "The \"Log\" tab has the details.")
         detail = "\n\n".join(d["text"] for d in job.deaths)
         detail += f"\n\nThis report is also in the app log: {sysinfo.log_path()}"
         return {"code": "worker_died", "message": msg, "detail": detail}
@@ -901,10 +955,12 @@ class JobManager:
         try:
             self._watch_loop(job, pending)
         except BaseException as exc:  # noqa: BLE001
-            tb = traceback.format_exc(limit=10)
+            tb = traceback_text(exc, 10)
             self._finish(job, "error", error={
                 "code": "watch_failed",
-                "message": "計算の管理中にアプリの内部エラーが起きました．計算プロセスを止めました．もう一度計算してください．",
+                "message": tr("計算の管理中にアプリの内部エラーが起きました．計算プロセスを止めました．もう一度計算してください．",
+                              "An internal error of the app occurred while it was managing the calculation. "
+                              "The calculation process was stopped. Run the calculation again."),
                 "detail": f"{type(exc).__name__}: {exc}\n{tb}"})
             try:
                 sysinfo.append_log(f"job {job.id} ({job.kind}): internal error in the job watcher\n{tb}")
@@ -942,7 +998,7 @@ class JobManager:
                     else:
                         pending.append(att)
                         note = f"retrying in safe mode (attempt {att['attempt']})"
-                        events = [{"type": "stage", "text": RETRY_TEXT, "attempt": att["attempt"]},
+                        events = [{"type": "stage", "text": str(RETRY_TEXT), "attempt": att["attempt"]},
                                   {"type": "diagnostics", "text": diag["text"] + "\n" + note,
                                    "attempt": diag["attempt"]}]
                         if self._commit(job, att, events):
@@ -967,7 +1023,9 @@ class JobManager:
         try:
             if job.status == "running":          # only after an exception in the watcher itself
                 self._finish(job, "error", error={"code": "watch_failed",
-                                                  "message": "計算の管理中にアプリの内部エラーが起きました．",
+                                                  "message": tr("計算の管理中にアプリの内部エラーが起きました．",
+                                                                "An internal error of the app occurred while it "
+                                                                "was managing the calculation."),
                                                   "detail": ""})
             answered = job.status == "done" or (job.status == "error" and not job.deaths)
             atts = list(job.attempts) + list(pending)
@@ -993,10 +1051,10 @@ class JobManager:
                                    f"scratch folder kept: {job.tmpdir}")
             else:
                 _remove_tmpdir(job.tmpdir)
-        except BaseException:  # noqa: BLE001
+        except BaseException as exc:  # noqa: BLE001
             try:
                 sysinfo.append_log(f"job {job.id} ({job.kind}): error while ending the job\n"
-                                   + traceback.format_exc(limit=8))
+                                   + traceback_text(exc, 8))
             except Exception:  # noqa: BLE001
                 pass
         finally:
@@ -1012,7 +1070,7 @@ class JobManager:
         if job is None:
             return None
         if self._finish(job, "cancelled"):      # only the caller that changed the status
-            job.add_event({"type": "stage", "text": "計算を中止しました．"})
+            job.add_event({"type": "stage", "text": tr("計算を中止しました．", "The calculation was canceled.")})
         # every caller (not only the one that changed the status) returns after the worker
         # has ended; never on the watcher thread itself (it sets done)
         if threading.current_thread() is not getattr(job, "watcher", None):

@@ -1,6 +1,7 @@
 // Self-test step of the dispersion feature (stage SBd, order 350): Ar2 HF/STO-3G single point with and
 // without D3(BJ); the energy difference must equal the stored e_disp, which must be negative, and the
 // method line must say 「D3(BJ)」.
+import { L } from '../strings.js';
 import { registerSelfTest } from '../registry.js';
 import { state } from '../store.js';
 import { loadStructure } from '../actions.js';
@@ -43,7 +44,7 @@ registerSelfTest({
     const diff = r1.e_tot_ha - r0.e_tot_ha;
     check(ed < 0, `e_disp = ${ed} is not negative`);
     check(Math.abs(diff - ed) < 1e-7, `E(D3) − E(none) = ${diff} differs from e_disp = ${ed}`);
-    check(shown, 'method line of エネルギー準位 lacks 「D3(BJ)」');
+    check(shown, L('method line of エネルギー準位 lacks 「D3(BJ)」', 'method line of "Energy levels" lacks "D3(BJ)"'));
     return `Ar2 HF/STO-3G: e_disp = ${ed.toExponential(6)} Ha, E(D3) − E(none) = ${diff.toExponential(6)} Ha`;
   },
 });

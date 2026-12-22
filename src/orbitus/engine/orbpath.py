@@ -48,6 +48,7 @@ import time
 
 import numpy as np
 
+from ..i18n import Text, plural, tr
 from . import calc, geomove, options, sympath, xyzio
 
 HARTREE_TO_EV = calc.HARTREE_TO_EV
@@ -160,7 +161,8 @@ def set_umbrella(X0, atoms, alpha_deg, axis=None):
         r = np.linalg.norm(v)
         p = v - (v @ u) * u
         if np.linalg.norm(p) < 1e-8:
-            raise PathError("bad_path", "X 原子が 3 回軸の上にあるため，傘の角度を変えられません．")
+            raise PathError("bad_path", tr("X 原子が 3 回軸の上にあるため，傘の角度を変えられません．",
+                                           "An X atom lies on the 3-fold axis, so the umbrella angle cannot be changed."))
         p /= np.linalg.norm(p)
         X[x] = X0[a] + r * (math.sin(al) * p + math.cos(al) * u)
     return X
@@ -313,41 +315,49 @@ def prepare_path(symbols, coords, opts, tolerance=0.1, symmetrize=True):
     X0 = np.asarray(coords, float)
     nat = len(symbols)
     if nat < 2:
-        raise PathError("needs_molecule", "原子 1 個では構造を変えられません．分子を読み込んでください．")
+        raise PathError("needs_molecule", tr("原子 1 個では構造を変えられません．分子を読み込んでください．",
+                                             "The structure of a single atom cannot be changed. Load a molecule."))
     kind = opts.get("kind", "coordinate")
     try:
         n = int(opts.get("n_points", 19))
-    except (TypeError, ValueError):
-        raise PathError("bad_options", "点の数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise PathError("bad_options", tr("点の数は整数で指定してください．", "The number of points must be an integer."))
     if not 3 <= n <= 61:
-        raise PathError("bad_options", "点の数は 3 から 61 の間にしてください．")
+        raise PathError("bad_options", tr("点の数は 3 から 61 の間にしてください．", "The number of points must be between 3 and 61."))
     if kind == "coordinate":
         typ = opts.get("type")
         need = {"bond": 2, "angle": 3, "dihedral": 4, "umbrella": 4}
-        if typ not in need:
-            raise PathError("bad_options", "変える座標の種類は 結合長，結合角，二面角，傘の角度 のどれかです．")
+        if not isinstance(typ, str) or typ not in need:
+            raise PathError("bad_options", tr("変える座標の種類は 結合長，結合角，二面角，傘の角度 のどれかです．",
+                                              "The kind of coordinate must be bond length, bond angle, dihedral angle or "
+                                              "umbrella angle."))
         atoms = opts.get("atoms")
         try:
             atoms = [int(a) for a in atoms]
-        except (TypeError, ValueError):
-            raise PathError("bad_options", "原子の番号を指定してください．")
+        except (TypeError, ValueError, OverflowError):
+            raise PathError("bad_options", tr("原子の番号を指定してください．", "Give the atom numbers."))
         if len(atoms) != need[typ] or len(set(atoms)) != len(atoms) or not all(0 <= a < nat for a in atoms):
-            raise PathError("bad_atoms", f"{_TYPE_JA[typ]}には異なる原子を {need[typ]} 個選んでください．")
+            raise PathError("bad_atoms", tr(f"{_TYPE_NAMES[typ]}には異なる原子を {need[typ]} 個選んでください．",
+                                            f"Choose {need[typ]} different atoms for the {_TYPE_NAMES[typ]}."))
         try:
             v0, v1 = float(opts.get("start")), float(opts.get("end"))
-        except (TypeError, ValueError):
-            raise PathError("bad_options", "始めと終わりの値を数値で指定してください．")
+        except (TypeError, ValueError, OverflowError):
+            raise PathError("bad_options", tr("始めと終わりの値を数値で指定してください．", "The start and the end value must be numbers."))
         if not (np.isfinite(v0) and np.isfinite(v1)) or abs(v1 - v0) < 1e-6:
-            raise PathError("bad_options", "始めと終わりの値を変えてください（同じ値では図になりません）．")
+            raise PathError("bad_options", tr("始めと終わりの値を変えてください（同じ値では図になりません）．",
+                                              "Use different values for the start and the end (equal values give no diagram)."))
         lo, hi = _RANGES[typ]
         if not (lo <= v0 <= hi and lo <= v1 <= hi):
-            raise PathError("bad_options", f"{_TYPE_JA[typ]}は {lo:g} から {hi:g} {COORD_UNITS[typ]} の間で指定してください．")
+            raise PathError("bad_options", tr(f"{_TYPE_NAMES[typ]}は {lo:g} から {hi:g} {COORD_UNITS[typ]} の間で指定してください．",
+                                              f"The {_TYPE_NAMES[typ]} must be between {lo:g} and {hi:g} {COORD_UNITS[typ]}."))
         spec = {"kind": "coordinate", "type": typ, "atoms": atoms, "start": v0, "end": v1, "n_points": n,
                 "unit": COORD_UNITS[typ], "current": None}
         if typ == "umbrella":
             ax3 = find_ax3(symbols, X0)
             if ax3 is None or ax3[0] != atoms[0] or set(ax3[1:]) != set(atoms[1:]):
-                raise PathError("bad_atoms", "傘の角度は AX3 型の分子（NH3 など，原子 4 個）の中心原子 A と 3 個の X で選んでください．")
+                raise PathError("bad_atoms", tr("傘の角度は AX3 型の分子（NH3 など，原子 4 個）の中心原子 A と 3 個の X で選んでください．",
+                                                "For the umbrella angle, choose the central atom A and the three X atoms "
+                                                "of an AX3 molecule (such as NH3, 4 atoms)."))
             spec["axis"] = umbrella_axis(X0, atoms[0], atoms[1:]).tolist()
         if typ == "angle":
             sides = symmetric_angle_sides(symbols, X0, atoms)
@@ -366,52 +376,75 @@ def prepare_path(symbols, coords, opts, tolerance=0.1, symmetrize=True):
         tsym = opts.get("target_symbols")
         try:
             Y = np.asarray(Y, float)
-        except (TypeError, ValueError):
-            raise PathError("bad_target", "2 つ目の構造の座標を読めません．")
+        except (TypeError, ValueError, OverflowError):
+            raise PathError("bad_target", tr("2 つ目の構造の座標を読めません．", "The coordinates of the second structure cannot be read."))
         if tsym is not None and [xyzio.normalize_element(s) for s in tsym] != symbols:
             if sorted(xyzio.normalize_element(s) for s in tsym) == sorted(symbols):
                 raise PathError("atoms_differ",
-                                "2 つ目の構造は原子の並び順が作業中の構造と違います．同じ原子を同じ順番で並べた構造を使ってください．")
-            raise PathError("atoms_differ", "2 つ目の構造は原子の種類か数が作業中の構造と違います．同じ分子の別の形を使ってください．")
+                                tr("2 つ目の構造は原子の並び順が作業中の構造と違います．同じ原子を同じ順番で並べた構造を使ってください．",
+                                   "The atoms of the second structure are in a different order from the working "
+                                   "structure. Use a structure with the same atoms in the same order."))
+            raise PathError("atoms_differ", tr("2 つ目の構造は原子の種類か数が作業中の構造と違います．同じ分子の別の形を使ってください．",
+                                               "The second structure has other elements or another number of atoms than "
+                                               "the working structure. Use another shape of the same molecule."))
         if Y.shape != X0.shape or not np.all(np.isfinite(Y)):
-            raise PathError("atoms_differ", "2 つ目の構造は原子の数が作業中の構造と違います．同じ分子の別の形を使ってください．")
+            raise PathError("atoms_differ", tr("2 つ目の構造は原子の数が作業中の構造と違います．同じ分子の別の形を使ってください．",
+                                               "The second structure has another number of atoms than the working "
+                                               "structure. Use another shape of the same molecule."))
         method = opts.get("method", "auto")
         if method not in ("auto", "radial", "cartesian"):
-            raise PathError("bad_options", "補間の方法は auto，radial，cartesian のどれかです．")
+            raise PathError("bad_options", tr("補間の方法は auto，radial，cartesian のどれかです．",
+                                              "The interpolation method must be auto, radial or cartesian."))
         center = central_atom(symbols, X0, Y) if method in ("auto", "radial") else None
         if method == "radial" and center is None:
-            raise PathError("bad_options", "すべての原子と結合した中心原子がないため，中心原子のまわりの補間は使えません．")
+            raise PathError("bad_options", tr("すべての原子と結合した中心原子がないため，中心原子のまわりの補間は使えません．",
+                                              "There is no central atom bonded to all the other atoms, so the "
+                                              "interpolation about a central atom is not available."))
         used = "radial" if center is not None else "cartesian"
         Ya, rmsd, mirrored = align_target(symbols, X0, Y, center)
         if rmsd < 1e-3:
-            raise PathError("same_structure", "2 つ目の構造は作業中の構造と同じです．形の違う構造を選んでください．")
+            raise PathError("same_structure", tr("2 つ目の構造は作業中の構造と同じです．形の違う構造を選んでください．",
+                                                 "The second structure is the same as the working structure. Choose a "
+                                                 "structure with a different shape."))
         swaps = better_order(symbols, X0, Y, center, rmsd)
         if swaps:
-            names = "，".join(f"{symbols[i]}{i + 1} と {symbols[j]}{j + 1}" for i, j in swaps[:6])
+            names = tr("，",
+                       ", ").join(tr(f"{symbols[i]}{i + 1} と {symbols[j]}{j + 1}", f"{symbols[i]}{i + 1} and {symbols[j]}{j + 1}")
+                                       for i, j in swaps[:6])
             raise PathError("atoms_order",
-                            "2 つ目の構造の原子の並び順が，作業中の構造と対応していないようです"
-                            f"（{names}{' など' if len(swaps) > 6 else ''} を入れかえると，2 つの構造がずっとよく重なります）．"
-                            "このまま結ぶと，原子が別の原子のところへ移る不自然な経路になります．"
-                            "2 つ目の構造の原子を，作業中の構造と同じ順番に並べ直してください．")
+                            tr("2 つ目の構造の原子の並び順が，作業中の構造と対応していないようです"
+                               f"（{names}{' など' if len(swaps) > 6 else ''} を入れかえると，2 つの構造がずっとよく重なります）．"
+                               "このまま結ぶと，原子が別の原子のところへ移る不自然な経路になります．"
+                               "2 つ目の構造の原子を，作業中の構造と同じ順番に並べ直してください．",
+                               "The order of the atoms in the second structure does not seem to correspond to the working structure "
+                               f"(the two structures fit much better after exchanging {names}{', …' if len(swaps) > 6 else ''}). "
+                               "Connecting them as they are gives an unnatural path in which atoms move to the places of other atoms. "
+                               "Put the atoms of the second structure into the same order as in the working structure."))
         spec = {"kind": "interpolate", "target": Ya.tolist(), "method": used, "center": center,
                 "n_points": n, "start": 0.0, "end": 1.0, "unit": "", "rmsd": rmsd, "mirrored": mirrored,
                 "type": "interpolate", "atoms": []}
     else:
-        raise PathError("bad_options", "経路の種類は coordinate（座標を変える）か interpolate（2 つの構造を結ぶ）です．")
+        raise PathError("bad_options", tr("経路の種類は coordinate（座標を変える）か interpolate（2 つの構造を結ぶ）です．",
+                                          "The kind of path must be coordinate (change a coordinate) or interpolate "
+                                          "(connect two structures)."))
     spec["label"] = path_label(symbols, spec)
     xs = np.linspace(spec["start"], spec["end"], n)
     geoms = [geometry_at(symbols, X0, spec, x) for x in (np.linspace(spec["start"], spec["end"], 4 * n - 3)
                                                           if kind == "interpolate" else xs)]
     dmin = min(_min_distance(G) for G in geoms)
     if dmin < MIN_DISTANCE:
-        raise PathError("atoms_clash", f"経路の途中で原子どうしが {dmin:.2f} Å まで近づきます．範囲を変えてください．")
+        raise PathError("atoms_clash", tr(f"経路の途中で原子どうしが {dmin:.2f} Å まで近づきます．範囲を変えてください．",
+                                          f"Along the path two atoms come as close as {dmin:.2f} Å. Change the range."))
     if kind == "interpolate":
         close = _closest_relative(symbols, geoms)
         if close is not None:
             i, j, d, x = close
             raise PathError("atoms_clash",
-                            f"補間した経路の途中（割合 {x:.2f}）で {symbols[i]}{i + 1} と {symbols[j]}{j + 1} が {d:.2f} Å まで近づき，"
-                            "共有結合半径の和の半分より近くなります．2 つ目の構造の原子の並び順と形を確かめてください．")
+                            tr(f"補間した経路の途中（割合 {x:.2f}）で {symbols[i]}{i + 1} と {symbols[j]}{j + 1} が {d:.2f} Å まで近づき，"
+                               "共有結合半径の和の半分より近くなります．2 つ目の構造の原子の並び順と形を確かめてください．",
+                               f"On the interpolated path (at the fraction {x:.2f}), {symbols[i]}{i + 1} and {symbols[j]}{j + 1} come as "
+                               f"close as {d:.2f} Å, less than half the sum of their covalent radii. Check the order of the atoms "
+                               "and the shape of the second structure."))
     return spec
 
 
@@ -479,7 +512,7 @@ def better_order(symbols, X0, Y, center, rmsd0):
     return swaps
 
 
-_TYPE_JA = {"bond": "結合長", "angle": "結合角", "dihedral": "二面角", "umbrella": "傘の角度"}
+_TYPE_NAMES = dict(geomove.NAMES, umbrella=Text("傘の角度", "umbrella angle"))
 _RANGES = {"bond": (0.3, 6.0), "angle": (10.0, 180.0), "dihedral": (-360.0, 360.0), "umbrella": (20.0, 160.0)}
 
 
@@ -491,13 +524,15 @@ def _min_distance(X):
 
 
 def path_label(symbols, spec):
-    """Japanese axis label, e.g. '結合角 H2–O1–H3 (°)', with 1-based atom names as on the page."""
+    """Axis label (current language), e.g. '結合角 H2–O1–H3 (°)', with 1-based atom names as on the page."""
     if spec["kind"] == "interpolate":
-        return "補間の割合（0 = 作業中の構造，1 = 2 つ目の構造）"
+        return tr("補間の割合（0 = 作業中の構造，1 = 2 つ目の構造）", "Fraction (0 = working, 1 = second structure)")
     names = [f"{symbols[a]}{a + 1}" for a in spec["atoms"]]
     if spec["type"] == "umbrella":
-        return f"傘の角度 {names[0]}–{'，'.join(names[1:])}（結合と 3 回軸のなす角，90° で平面）(°)"
-    return f"{_TYPE_JA[spec['type']]} {'–'.join(names)} ({COORD_UNITS[spec['type']]})"
+        return tr(f"傘の角度 {names[0]}–{'，'.join(names[1:])}（結合と 3 回軸のなす角，90° で平面）(°)",
+                  f"Umbrella angle at {names[0]} (bond–3-fold axis; 90° = planar) (°)")
+    name = str(_TYPE_NAMES[spec["type"]])
+    return f"{name[:1].upper()}{name[1:]} {'–'.join(names)} ({COORD_UNITS[spec['type']]})"
 
 
 def geometry_at(symbols, X0, spec, x):
@@ -674,17 +709,21 @@ def run(symbols, coords, settings, spec, emit=_noop, n_virtual=DEFAULT_N_VIRTUAL
     unit = spec.get("unit", "")
     fmt_x = (lambda x: f"{x:.3f}") if spec["kind"] == "interpolate" else (
         lambda x: f"{x:.3f} {unit}" if unit == "Å" else f"{x:.1f}{unit}")
-    emit("stage", text=f"経路に沿って SCF を計算中…（{n0} 点，{options.method_label(settings)}/{settings['basis']}）")
+    emit("stage", text=tr(f"経路に沿って SCF を計算中…（{n0} 点，{options.method_label(settings)}/{settings['basis']}）",
+                          f"Running the SCF along the path… ({n0} points, "
+                          f"{options.method_label(settings)}/{settings['basis']})"))
     for k, x in enumerate(xs):
-        emit("stage", text=f"点 {k + 1}/{n0}（{fmt_x(x)}）の SCF と軌道のラベルを計算中…")
+        emit("stage", text=tr(f"点 {k + 1}/{n0}（{fmt_x(x)}）の SCF と軌道のラベルを計算中…",
+                              f"Point {k + 1}/{n0} ({fmt_x(x)}): SCF and labels of the orbitals…"))
         p = compute_point(symbols, geometry_at(symbols, X0, spec, x), settings, dm, emit, label=f"orbpath x = {x:.4f}")
         p["x"], p["inserted"] = x, False
         dm = p["dm"]
         pts.append(p)
         emit("orbpath_point", index=k, x=x, e_tot_ha=p["e_tot"], point_group=p["pg"]["schoenflies"],
              converged=p["converged"])
-        emit("progress", fraction=0.9 * (k + 1) / n0, text=f"点 {k + 1}/{n0}: {fmt_x(x)}，"
-                                                          f"点群 {p['pg']['schoenflies']}，E = {p['e_tot'] * HARTREE_TO_EV:.4f} eV")
+        emit("progress", fraction=0.9 * (k + 1) / n0, text=tr(
+            f"点 {k + 1}/{n0}: {fmt_x(x)}，点群 {p['pg']['schoenflies']}，E = {p['e_tot'] * HARTREE_TO_EV:.4f} eV",
+            f"Point {k + 1}/{n0}: {fmt_x(x)}, point group {p['pg']['schoenflies']}, E = {p['e_tot'] * HARTREE_TO_EV:.4f} eV"))
     channels = list(pts[0]["ch"].keys())
     notes = []
     # ---- every MO is tracked (the assignment is complete, so no partner of an avoided crossing
@@ -722,8 +761,10 @@ def run(symbols, coords, settings, spec, emit=_noop, n_virtual=DEFAULT_N_VIRTUAL
         bad = worst < MIN_OVERLAP2 or tight < MIN_MARGIN
         if bad and inserted < MAX_INSERTED and depth[k] < MAX_DEPTH:
             xm = 0.5 * (pts[k]["x"] + pts[k + 1]["x"])
-            emit("stage", text=f"となりの点で軌道の対応がはっきりしない（重なり {worst:.2f}，差 {tight:.2f}）ので，"
-                               f"間に点（{fmt_x(xm)}）を追加しています…")
+            emit("stage", text=tr(f"となりの点で軌道の対応がはっきりしない（重なり {worst:.2f}，差 {tight:.2f}）ので，"
+                                  f"間に点（{fmt_x(xm)}）を追加しています…",
+                                  f"The correspondence of the orbitals of neighboring points is not clear (overlap {worst:.2f}, "
+                                  f"margin {tight:.2f}); adding a point in between ({fmt_x(xm)})…"))
             emit("log", text=f"orbpath: min overlap^2 {worst:.3f}, min margin {tight:.3f} between x = {pts[k]['x']:.4f} "
                              f"and {pts[k + 1]['x']:.4f}: inserting x = {xm:.4f}")
             p = compute_point(symbols, geometry_at(symbols, X0, spec, xm), settings, pts[k]["dm"], emit,
@@ -739,8 +780,10 @@ def run(symbols, coords, settings, spec, emit=_noop, n_virtual=DEFAULT_N_VIRTUAL
             unsure.append(k)
             if not warned:
                 warned = True
-                notes.append(f"{fmt_x(pts[k]['x'])} と {fmt_x(pts[k + 1]['x'])} の間で軌道の重なりが小さく（{worst:.2f}），"
-                             "線のつなぎ方が正しくないかもしれません．点の数を増やしてください．")
+                notes.append(tr(f"{fmt_x(pts[k]['x'])} と {fmt_x(pts[k + 1]['x'])} の間で軌道の重なりが小さく（{worst:.2f}），"
+                                "線のつなぎ方が正しくないかもしれません．点の数を増やしてください．",
+                                f"Between {fmt_x(pts[k]['x'])} and {fmt_x(pts[k + 1]['x'])} the overlap of the orbitals is small "
+                                f"({worst:.2f}), so the lines may be connected incorrectly. Increase the number of points."))
         for c in channels:
             cols, Cb, _, _ = res[c]
             track[c]["cols"].append(cols)
@@ -749,13 +792,17 @@ def run(symbols, coords, settings, spec, emit=_noop, n_virtual=DEFAULT_N_VIRTUAL
         min_margin.append(tight)
         k += 1
     if inserted:
-        notes.append(f"軌道のつながりをはっきりさせるため，点を {inserted} 個追加しました（全部で {len(pts)} 点）．")
+        notes.append(tr(f"軌道のつながりをはっきりさせるため，点を {inserted} 個追加しました（全部で {len(pts)} 点）．",
+                        f"{inserted} {plural(inserted, 'point was', 'points were')} added to make the connection of the "
+                        f"orbitals clear ({len(pts)} points in all)."))
     # ---- path group
     pgs = [p["pg"] for p in pts]
     pgroup, uniform = sympath.path_group(pgs)
     if not uniform:
         names = sorted({p["schoenflies"] for p in pgs[1:-1]})
-        notes.append(f"経路の途中で点群が変わります（{'，'.join(names)}）．いちばん低い {pgroup['schoenflies']} を経路の点群とします．")
+        notes.append(tr(f"経路の途中で点群が変わります（{'，'.join(names)}）．いちばん低い {pgroup['schoenflies']} を経路の点群とします．",
+                        f"The point group changes along the path ({', '.join(names)}). The lowest one, {pgroup['schoenflies']}, "
+                        "is taken as the point group of the path."))
     inner_idx = [i for i in range(1, len(pts) - 1) if pts[i]["pg"]["schoenflies"] == pgroup["schoenflies"]] \
         or [i for i in range(len(pts)) if pts[i]["pg"]["schoenflies"] == pgroup["schoenflies"]]
     # ---- lines
@@ -781,13 +828,18 @@ def run(symbols, coords, settings, spec, emit=_noop, n_virtual=DEFAULT_N_VIRTUAL
         _line_path_irrep(ln, inner_idx)
     if swaps:
         xs_sw = sorted({fmt_x(pts[k]["x"]) for k in swaps})
-        notes.append(f"同じ既約表現の線が入れかわっていた点（{'，'.join(xs_sw[:6])}{' など' if len(xs_sw) > 6 else ''}）で，"
-                     "非交差則に従ってエネルギーの順に並べ直しました（回避交差）．")
+        notes.append(tr(f"同じ既約表現の線が入れかわっていた点（{'，'.join(xs_sw[:6])}{' など' if len(xs_sw) > 6 else ''}）で，"
+                        "非交差則に従ってエネルギーの順に並べ直しました（回避交差）．",
+                        "Lines of the same irreducible representation had exchanged places at some points "
+                        f"({', '.join(xs_sw[:6])}{', …' if len(xs_sw) > 6 else ''}); they were put back into the order of the energies "
+                        "according to the non-crossing rule (avoided crossing)."))
     # ---- the lines shown: in the window (occ + n_virtual lowest) at some point
     lines = [ln for ln in lines if min(ln["mo"]) < nsel[ln["channel"]]]
     bad = [ln for ln in lines if not ln["path_consistent"]]
     if bad:
-        notes.append(f"{len(bad)} 本の線で経路の途中の既約表現が一定でありません．線のつなぎ方が正しくない可能性があります．点の数を増やしてください．")
+        notes.append(tr(f"{len(bad)} 本の線で経路の途中の既約表現が一定でありません．線のつなぎ方が正しくない可能性があります．点の数を増やしてください．",
+                        f"The irreducible representation of {len(bad)} {plural(len(bad), 'line', 'lines')} is not "
+                        f"constant along the path. The lines may be connected incorrectly. Increase the number of points."))
     # ---- output
     out = build_result(symbols, settings, spec, pts, lines, channels, pgroup, min_ov, notes, inserted)
     out["min_margin"] = [round(v, 6) for v in min_margin]
@@ -898,17 +950,27 @@ def build_result(symbols, settings, spec, pts, lines, channels, pgroup, min_ov, 
                             "rows": rows,
                             "crystod": None if cd is None else {"columns": cd["columns"], "matching": cd["matching"]}})
     if spec.get("mirrored"):
-        notes.append("2 つ目の構造は鏡像にすると作業中の構造によく重なるため，鏡像を使いました（軌道エネルギーは変わりません）．")
+        notes.append(tr("2 つ目の構造は鏡像にすると作業中の構造によく重なるため，鏡像を使いました（軌道エネルギーは変わりません）．",
+                        "The mirror image of the second structure fits the working structure better, so the mirror image "
+                        "was used (the orbital energies do not change)."))
     if options.is_correlated(settings):
-        notes.append(f"{options.theory_label(settings)} を選んでいますが，この図は HF の軌道と HF の全エネルギーで描いています．")
+        notes.append(tr(f"{options.theory_label(settings)} を選んでいますが，この図は HF の軌道と HF の全エネルギーで描いています．",
+                        f"{options.theory_label(settings)} is selected, but this diagram is drawn with the HF orbitals "
+                        f"and the HF total energy."))
     solvent = settings.get("solvent")
     if solvent not in (None, "none"):
-        notes.append(f"溶媒（{solvent}，連続誘電体モデル）の中で計算しました．全エネルギーにも軌道エネルギーにも溶媒の効果が入っています．")
+        notes.append(tr(f"溶媒（{solvent}，連続誘電体モデル）の中で計算しました．全エネルギーにも軌道エネルギーにも溶媒の効果が入っています．",
+                        f"Calculated in a solvent ({solvent}, continuum dielectric model). Both the total energy and the "
+                        f"orbital energies include the effect of the solvent."))
     if settings.get("dispersion") not in (None, "none"):
-        notes.append("分散力補正 D3(BJ) は全エネルギーにだけ加わります．軌道と軌道エネルギー（占有軌道エネルギーの和も）は補正なしと同じです．")
+        notes.append(tr("分散力補正 D3(BJ) は全エネルギーにだけ加わります．軌道と軌道エネルギー（占有軌道エネルギーの和も）は補正なしと同じです．",
+                        "The dispersion correction D3(BJ) is added only to the total energy. The orbitals and the orbital "
+                        "energies (also the sum of the occupied orbital energies) are the same as without it."))
     unconv = [k for k, p in enumerate(pts) if not p["converged"]]
     if unconv:
-        notes.append(f"{len(unconv)} 個の点で SCF が収束しませんでした．その点の値は参考値です．")
+        notes.append(tr(f"{len(unconv)} 個の点で SCF が収束しませんでした．その点の値は参考値です．",
+                        f"The SCF did not converge at {len(unconv)} {plural(len(unconv), 'point', 'points')}. The values "
+                        f"there are only a rough guide."))
     for p in pts:
         if p["note"] and p["note"] not in notes:
             notes.append(p["note"])
@@ -921,13 +983,21 @@ def build_result(symbols, settings, spec, pts, lines, channels, pgroup, min_ov, 
     if broken:
         where = sorted({b["index"] for b in broken})
         worst = max(broken, key=lambda b: b["spread_ev"])
-        ends = [("左端" if k == 0 else "右端" if k == len(pts) - 1 else None) for k in where]
-        place = "，".join(e for e in ends if e) if all(ends) else f"{len(where)} 個の点"
+        ends = [(tr("左端",
+                    "the left end") if k == 0 else tr("右端", "the right end") if k == len(pts) - 1 else None) for k in where]
+        place = tr("，", " and ").join(e for e in ends if e) if all(ends) else tr(
+            f"{len(where)} 個の点", f"{len(where)} {plural(len(where), 'point', 'points')}")
         notes.append(
-            f"{place}で，同じラベル（{worst['label']} など）の軌道のエネルギーがそろっていません（最大 {worst['spread_ev']:.2f} eV の差）．"
-            "縮退した軌道の組に電子が一部だけ入っているため，1 つの電子配置で表す SCF の解（HF・DFT）が，原子核の配置より低い対称性になっています（対称性の破れ）．"
-            "このような点では，同じラベルの線を縮退した組として読まないでください．ラベルは原子核の配置の対称性を表しています．"
-            "縮退した組をそろえて扱うには，いくつかの電子配置を混ぜる CASSCF（⑨）が向いています．図では ▲ の点です．")
+            tr(f"{place}で，同じラベル（{worst['label']} など）の軌道のエネルギーがそろっていません（最大 {worst['spread_ev']:.2f} eV の差）．"
+               "縮退した軌道の組に電子が一部だけ入っているため，1 つの電子配置で表す SCF の解（HF・DFT）が，原子核の配置より低い対称性になっています（対称性の破れ）．"
+               "このような点では，同じラベルの線を縮退した組として読まないでください．ラベルは原子核の配置の対称性を表しています．"
+               "縮退した組をそろえて扱うには，いくつかの電子配置を混ぜる CASSCF（⑨）が向いています．図では ▲ の点です．",
+               f"At {place}, orbitals with the same label (such as {worst['label']}) have different energies (by up to "
+               f"{worst['spread_ev']:.2f} eV). A degenerate set of orbitals is only partly filled with electrons, so the SCF solution "
+               "(HF or DFT), which is a single electron configuration, has a lower symmetry than the arrangement of the nuclei (broken "
+               "symmetry). At such points, do not read lines with the same label as a degenerate set. The labels describe the symmetry "
+               "of the arrangement of the nuclei. To treat the degenerate set evenly, CASSCF (⑨), which mixes several electron "
+               "configurations, is suitable. These points are marked ▲ in the diagram."))
     walsh = {"x_min_e_tot": xs[int(np.argmin(e_tot))], "x_min_sum_occ": xs[int(np.argmin(sum_occ))],
              "x_max_e_tot": xs[int(np.argmax(e_tot))], "x_max_sum_occ": xs[int(np.argmax(sum_occ))]}
     path = {k: spec[k] for k in ("kind", "type", "atoms", "start", "end", "unit", "label") if k in spec}
@@ -957,7 +1027,7 @@ def build_result(symbols, settings, spec, pts, lines, channels, pgroup, min_ov, 
 
 
 def summary_sentences(res):
-    """Short Japanese sentences: which occupied/frontier lines go up or down towards the end."""
+    """Short sentences (current language): which occupied/frontier lines go up or down towards the end."""
     out = []
     lines = [l for l in res["lines"]]
     occ = [l for l in lines if l["occupied_start"] or l["occupied_end"]]
@@ -970,14 +1040,18 @@ def summary_sentences(res):
         a = l["label_start"] or "?"
         b = l["label_end"] or "?"
         return f"{a}→{b}"
-    end_txt = "右端（終わり）"
+    end_txt = tr("右端（終わり）", "the right end (end of the path)")
+    comma = tr("，", ", ")
     if down:
-        out.append(f"{end_txt}に向かってエネルギーが下がる占有軌道: {'，'.join(name(l) for l in down)}．")
+        out.append(tr(f"{end_txt}に向かってエネルギーが下がる占有軌道: {comma.join(name(l) for l in down)}．",
+                      f"Occupied orbitals that go down in energy toward {end_txt}: {comma.join(name(l) for l in down)}."))
     if up:
-        out.append(f"{end_txt}に向かってエネルギーが上がる占有軌道: {'，'.join(name(l) for l in up)}．")
+        out.append(tr(f"{end_txt}に向かってエネルギーが上がる占有軌道: {comma.join(name(l) for l in up)}．",
+                      f"Occupied orbitals that go up in energy toward {end_txt}: {comma.join(name(l) for l in up)}."))
     if not up and not down and val:
-        out.append("占有軌道のエネルギーは経路に沿ってほとんど変わりません（0.3 eV 未満）．")
-    for end, k, txt in (("start", 0, "左端"), ("end", -1, "右端")):
+        out.append(tr("占有軌道のエネルギーは経路に沿ってほとんど変わりません（0.3 eV 未満）．",
+                      "The energies of the occupied orbitals hardly change along the path (by less than 0.3 eV)."))
+    for end, k, txt in (("start", 0, tr("左端", "the left end")), ("end", -1, tr("右端", "the right end"))):
         hid = res["homo"][k]
         hl = next((l for l in lines if l["id"] == hid), None)
         if not hl:
@@ -990,9 +1064,12 @@ def summary_sentences(res):
         members = [l for l in lines if l["channel"] == hl["channel"] and lab and l[key] == lab
                    and l["occ"][kk] > 1e-6] or [hl]
         e = hl["energies_ev"][k]
-        src = "，".join(sorted({(l[other] or "?") for l in members}))
-        side = "右端" if end == "start" else "左端"
+        src = comma.join(sorted({(l[other] or "?") for l in members}))
+        side = tr("右端", "the right end") if end == "start" else tr("左端", "the left end")
         e_txt = f"{e:.2f}".replace("-", "−")
-        out.append(f"{txt}の HOMO は {lab or '（ラベルなし）'}（{e_txt} eV）で，{side}の {src} につながります．")
-    out.append("同じ既約表現の線は交差しません（非交差則）．違う既約表現の線は交差してもかまいません．")
+        out.append(tr(f"{txt}の HOMO は {lab or '（ラベルなし）'}（{e_txt} eV）で，{side}の {src} につながります．",
+                      f"The HOMO at {txt} is {lab or '(no label)'} ({e_txt} eV); it is connected to {src} at {side}."))
+    out.append(tr("同じ既約表現の線は交差しません（非交差則）．違う既約表現の線は交差してもかまいません．",
+                  "Lines of the same irreducible representation do not cross (non-crossing rule). Lines of different "
+                  "irreducible representations may cross."))
     return out

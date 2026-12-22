@@ -1,5 +1,5 @@
 // SVG molecular-orbital energy-level diagram.
-import { S } from './strings.js';
+import { S, COMMA } from './strings.js';
 import { fmt, esc, labelSvg, labelHtml, HA_EV } from './format.js';
 import { niceTicks, safeRange } from './plot.js';
 
@@ -515,7 +515,7 @@ export class LevelDiagram {
     const col = this.cols.find((c) => c.ch === ch);
     const o = col && col.byIndex.get(idx);
     if (!o) return;
-    const chName = ch === 'alpha' ? `${S.alpha}，` : ch === 'beta' ? `${S.beta}，` : '';
+    const chName = ch === 'alpha' ? `${S.alpha}${COMMA}` : ch === 'beta' ? `${S.beta}${COMMA}` : '';
     this.tip.innerHTML =
       `<div class="tip-title">${labelHtml(o.label || `MO ${o.index}`)} <span class="tip-sub">(${chName}MO ${o.index})</span></div>` +
       `<div class="num">${esc(fmt(o.energy_ev, 4))} eV</div>` +

@@ -3,7 +3,9 @@
 # OrbiTUS.app (packaging/build_macos.sh makes the app; this script
 # never modifies it).
 #
-#   packaging/build_dmg.sh
+#   packaging/build_dmg.sh                       standard edition
+#   ORBITUS_EDITION=en packaging/build_dmg.sh    English edition (the app must have been
+#                                                built with the same variable)
 #
 # Environment:
 #   ORBITUS_DISTPATH   folder holding OrbiTUS.app and receiving the
@@ -16,13 +18,20 @@
 #                        ULMO lzma    80.7 MB  38 s
 #
 # Output: <dist>/OrbiTUS-<version>-macOS-arm64.dmg and .dmg.sha256
+#         (English edition: OrbiTUS-<version>-en-macOS-arm64.dmg)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST="${ORBITUS_DISTPATH:-$ROOT/dist}"
 APP="$DIST/OrbiTUS.app"
 FORMAT="${ORBITUS_DMG_FORMAT:-ULMO}"
-README_SRC="$ROOT/packaging/dmg/はじめにお読みください.txt"
+EDITION="${ORBITUS_EDITION:-}"
+case "$EDITION" in
+    "") README_SRC="$ROOT/packaging/dmg/はじめにお読みください.txt"; TAG="" ;;
+    en) README_SRC="$ROOT/packaging/dmg/Read me first.txt"; TAG="-en" ;;
+    *) echo "error: ORBITUS_EDITION='$EDITION' (use 'en', or leave it unset for the standard edition)" >&2
+       exit 1 ;;
+esac
 
 # Version from pyproject.toml ([project] version = "x.y.z").
 VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$ROOT/pyproject.toml" | head -n 1)"
@@ -44,12 +53,22 @@ if ! codesign --verify --deep --strict "$APP"; then
     echo "error: the app's signature does not verify; refusing to package it" >&2
     exit 1
 fi
+# The app and the image must be of the same edition (both apps are called OrbiTUS.app).
+APP_EDITION=""
+if [[ -f "$APP/Contents/Resources/orbitus/edition.txt" ]]; then
+    APP_EDITION="$(tr -d '[:space:]' < "$APP/Contents/Resources/orbitus/edition.txt")"
+fi
+if [[ "$APP_EDITION" != "$EDITION" ]]; then
+    echo "error: $APP is the '${APP_EDITION:-standard}' edition, but the '${EDITION:-standard}' edition was asked for;" >&2
+    echo "       run packaging/build_macos.sh with the same ORBITUS_EDITION first" >&2
+    exit 1
+fi
 APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || true)"
 if [[ -n "$APP_VERSION" && "$APP_VERSION" != "$VERSION" ]]; then
     echo "warning: app reports version $APP_VERSION but pyproject.toml says $VERSION" >&2
 fi
 
-DMG="$DIST/OrbiTUS-$VERSION-macOS-arm64.dmg"
+DMG="$DIST/OrbiTUS-$VERSION$TAG-macOS-arm64.dmg"
 VOLNAME="OrbiTUS $VERSION"
 
 STAGE_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/orbitus-dmg.XXXXXX")"

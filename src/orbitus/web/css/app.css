@@ -47,9 +47,8 @@ sub, sup { font-size: 0.72em; line-height: 0; }
   background: var(--panel);
   border-bottom: 3px solid var(--accent);
 }
-.brand { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
-.brand-name { font-weight: 700; font-size: 18px; letter-spacing: 0.01em; }
-.brand-sub { font-size: 12px; color: var(--muted); margin-top: -2px; }
+.brand { display: flex; flex-direction: column; align-items: flex-start; flex: 0 0 auto; }
+.brand-sub { font-size: 12px; color: var(--muted); }
 .molinfo { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 18px; overflow: hidden; white-space: nowrap; }
 .molinfo .formula { font-size: 22px; font-weight: 700; }
 .molinfo .molname { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
@@ -549,3 +548,16 @@ table.data tr.imag td { color: var(--danger); }
 .ctl-nowrap { flex-wrap: nowrap; }
 .ctl-row .btn-small { padding: 0 8px; }
 @media (max-width: 1200px) { .seg-small button { padding: 0 6px; font-size: 12.5px; } .ctl-row .btn-small { padding: 0 6px; font-size: 12.5px; } }
+
+/* ---------- English edition: longer words (nothing here applies to the Japanese page) ---------- */
+html[lang="en"] .theory-row { flex-wrap: wrap; gap: 2px 8px; }
+html[lang="en"] .theory-group { flex: 1 0 100%; }
+html[lang="en"] .hint-chip { max-width: calc(100% - 24px); }
+html[lang="en"] .sp-item .sp-label { white-space: normal; }
+@media (max-width: 1200px) {
+  html[lang="en"] #header { gap: 12px; padding: 0 12px; }
+  html[lang="en"] .brand-sub { font-size: 11px; }
+  html[lang="en"] .molinfo { gap: 10px; }
+  html[lang="en"] .header-actions { gap: 4px; }
+  html[lang="en"] .header-actions .btn { padding: 0 10px; }
+}

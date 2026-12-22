@@ -1,9 +1,11 @@
 // Pure helpers of the coordinate picker (coordpicker.js): no DOM, no state; checked by
 // tests/reaction_check.mjs under node.
 
+import { L } from './strings.js';
+
 export const COORD_TYPES = ['bond', 'angle', 'dihedral'];
 export const COORD_N = { bond: 2, angle: 3, dihedral: 4 };
-export const COORD_NAMES = { bond: '結合長', angle: '結合角', dihedral: '二面角' };
+export const COORD_NAMES = { bond: L('結合長', 'Bond length'), angle: L('結合角', 'Bond angle'), dihedral: L('二面角', 'Dihedral angle') };
 export const COORD_UNITS = { bond: 'Å', angle: '°', dihedral: '°' };
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -132,8 +134,10 @@ function sideAtoms(nb, a, b) {
   const comp = component(nb, b, bonded ? [a, b] : null);
   if (comp.has(a)) {
     if (bonded) throw new MoveProblem('ring');
-    throw new MoveProblem(`原子 ${a + 1} と原子 ${b + 1} は結合していませんが，同じ分子の中でつながっています．`
-      + 'この 2 つの原子の間を，ほかの部分を変えずに動かすことはできません．結合している原子か，別々の分子（二量体など）の原子を選んでください．');
+    throw new MoveProblem(L(`原子 ${a + 1} と原子 ${b + 1} は結合していませんが，同じ分子の中でつながっています．`
+      + 'この 2 つの原子の間を，ほかの部分を変えずに動かすことはできません．結合している原子か，別々の分子（二量体など）の原子を選んでください．',
+    `Atoms ${a + 1} and ${b + 1} are not bonded to each other, but they belong to the same molecule. `
+      + 'The distance between them cannot be changed without changing other parts. Choose two bonded atoms, or atoms of two separate molecules (for example of a dimer).'));
   }
   return comp;
 }
@@ -145,17 +149,17 @@ function angleDeg(X, i, j, k) {
   return (Math.acos(Math.max(-1, Math.min(1, c))) * 180) / Math.PI;
 }
 
-const RING_BOND = 'この結合は環の中にあるので，片側だけを動かすことができません．環の外の結合を選んでください．';
-const RING_ANGLE = 'この角の 2 本の結合は環でつながっているので，片側だけを回すことができません．環の外の角を選んでください．';
-const RING_DIH = 'この二面角の原子は中央の結合の両側でつながっているので，片側だけを回すことができません．';
+const RING_BOND = L('この結合は環の中にあるので，片側だけを動かすことができません．環の外の結合を選んでください．', 'This bond is in a ring, so it is not possible to move only one side. Choose a bond outside the ring.');
+const RING_ANGLE = L('この角の 2 本の結合は環でつながっているので，片側だけを回すことができません．環の外の角を選んでください．', 'The two bonds of this angle are connected by a ring, so it is not possible to rotate only one side. Choose an angle outside the ring.');
+const RING_DIH = L('この二面角の原子は中央の結合の両側でつながっているので，片側だけを回すことができません．', 'The two sides of the central bond of this dihedral angle are connected to each other, so it is not possible to rotate only one side.');
 
 /**
- * Why a scan of def cannot move the atoms rigidly in structure {atoms, bonds} (Japanese text),
+ * Why a scan of def cannot move the atoms rigidly in structure {atoms, bonds} (text in the page language),
  * or '' when it can. Same rules as geomove.set_bond / set_angle / set_dihedral on the server.
  */
 export function moveProblem(structure, def) {
   const n = structure.atoms.length;
-  if (!validCoord(def, n)) return '同じ原子を 2 回選んでいます．別々の原子を選んでください．';
+  if (!validCoord(def, n)) return L('同じ原子を 2 回選んでいます．別々の原子を選んでください．', 'The same atom is chosen twice. Choose different atoms.');
   const nb = neighbours(n, structure.bonds);
   const X = structure.atoms.map((a) => [a.x, a.y, a.z]);
   const at = def.atoms;
@@ -187,7 +191,7 @@ export function moveProblem(structure, def) {
     const [i, j, k, l] = at;
     const a1 = angleDeg(X, i, j, k);
     const a2 = angleDeg(X, j, k, l);
-    if (a1 > 179 || a2 > 179 || a1 < 1 || a2 < 1) return '3 つの原子が一直線に並んでいるので，この二面角は決まりません．別の原子を選んでください．';
+    if (a1 > 179 || a2 > 179 || a1 < 1 || a2 < 1) return L('3 つの原子が一直線に並んでいるので，この二面角は決まりません．別の原子を選んでください．', 'Three of the atoms lie on a straight line, so this dihedral angle is not defined. Choose other atoms.');
     let sk;
     let sj;
     try { [sk, sj] = sides(j, k); } catch (e) { if (e instanceof MoveProblem && e.message === 'ring') return RING_DIH; throw e; }

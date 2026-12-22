@@ -1,7 +1,7 @@
 // Feature `orbdiagram` (OrbiTUS 0.3, stage SE): Walsh diagrams and orbital correlation diagrams.
 // Advanced action 「ウォルシュ図・相関図」 (dialog) and result tab 「軌道の相関」: orbital energies
 // followed along a structural path (job kind `orbpath`, docs: reports/SE_api.md).
-import { S } from '../strings.js';
+import { S, L } from '../strings.js';
 import { h, esc, fmt, HA_EV } from '../format.js';
 import { api, ApiError } from '../api.js';
 import { state, on, jobRunning, staleReason } from '../store.js';
@@ -19,18 +19,32 @@ import { buildWalshSvg, nearestTarget, visibleLines, isVirtual, isCore } from '.
 // self-test steps: ./orbdiagram-selftest.js, loaded by index.js after this module (guarded)
 
 const SVGNS = 'http://www.w3.org/2000/svg';
+const COMMA = L('，', ', ');
 const KJ_PER_EV = 96.48533212;
 
 registerStrings({
-  tabOrbpath: '軌道の相関',
-  actOrbpath: 'ウォルシュ図・相関図',
-  actOrbpathDesc: '構造を少しずつ変えながら軌道エネルギーを追いかけ，線でつないだ図を描きます．',
-  odSingleAtom: '原子 1 個では構造を変えられません．',
-  odEmpty: 'ウォルシュ図・相関図はまだありません．左の「発展」の「ウォルシュ図・相関図」から計算してください．',
-  odDialogTitle: 'ウォルシュ図・相関図',
-  odModeCoord: '座標を変える（ウォルシュ図）',
-  odModeInterp: '2 つの構造を結ぶ（相関図）',
-  odRun: '計算する',
+  ja: {
+    tabOrbpath: '軌道の相関',
+    actOrbpath: 'ウォルシュ図・相関図',
+    actOrbpathDesc: '構造を少しずつ変えながら軌道エネルギーを追いかけ，線でつないだ図を描きます．',
+    odSingleAtom: '原子 1 個では構造を変えられません．',
+    odEmpty: 'ウォルシュ図・相関図はまだありません．左の「発展」の「ウォルシュ図・相関図」から計算してください．',
+    odDialogTitle: 'ウォルシュ図・相関図',
+    odModeCoord: '座標を変える（ウォルシュ図）',
+    odModeInterp: '2 つの構造を結ぶ（相関図）',
+    odRun: '計算する',
+  },
+  en: {
+    tabOrbpath: 'Orbital correlation',
+    actOrbpath: 'Walsh / correlation diagram',
+    actOrbpathDesc: 'Changes the structure in small steps, follows the orbital energies and draws them as connected lines.',
+    odSingleAtom: 'The structure of a single atom cannot be changed.',
+    odEmpty: 'There is no Walsh / correlation diagram yet. Calculate one with "Walsh / correlation diagram" under "Advanced" on the left.',
+    odDialogTitle: 'Walsh / correlation diagram',
+    odModeCoord: 'Change a coordinate (Walsh diagram)',
+    odModeInterp: 'Connect two structures (correlation diagram)',
+    odRun: 'Calculate',
+  },
 });
 registerCss('css/orbdiagram.css');
 registerResult('orbpath', null);
@@ -117,7 +131,7 @@ export async function openOrbpathDialog() {
   // ---- coordinate part
   const kindSeg = h('div', { class: 'seg seg-small od-kind' });
   const kindBtns = {};
-  for (const [k, label] of [['internal', '結合長・結合角・二面角'], ['umbrella', '傘の角度（AX₃）']]) {
+  for (const [k, label] of [['internal', L('結合長・結合角・二面角', 'Bond length, angle, dihedral')], ['umbrella', L('傘の角度（AX₃）', 'Umbrella angle (AX₃)')]]) {
     const b = h('button', { type: 'button', text: label, 'data-coordkind': k });
     b.addEventListener('click', () => { last.coordKind = k; setDefaults(); render(); });
     kindBtns[k] = b;
@@ -129,8 +143,10 @@ export async function openOrbpathDialog() {
   const umbBox = h('div', { class: 'od-umbrella sub' });
   if (opts.ax3) {
     const nm = (i) => `${state.structure.atoms[i].el}${i + 1}`;
-    umbBox.innerHTML = `中心原子 <b>${esc(nm(opts.ax3[0]))}</b> と ${opts.ax3.slice(1).map((i) => `<b>${esc(nm(i))}</b>`).join('，')} の 3 個を，3 回軸のまわりにそろえて動かします．`
-      + `角度は結合と 3 回軸のなす角（90° で平面）．現在の値 <b class="num">${esc(fmt(opts.umbrella_current, 1))}°</b>．`;
+    umbBox.innerHTML = L(`中心原子 <b>${esc(nm(opts.ax3[0]))}</b> と ${opts.ax3.slice(1).map((i) => `<b>${esc(nm(i))}</b>`).join('，')} の 3 個を，3 回軸のまわりにそろえて動かします．`
+      + `角度は結合と 3 回軸のなす角（90° で平面）．現在の値 <b class="num">${esc(fmt(opts.umbrella_current, 1))}°</b>．`,
+    `The three atoms ${opts.ax3.slice(1).map((i) => `<b>${esc(nm(i))}</b>`).join(', ')} around the central atom <b>${esc(nm(opts.ax3[0]))}</b> are moved together, symmetrically about the 3-fold axis. `
+      + `The angle is the one between a bond and the 3-fold axis (planar at 90°). Current value: <b class="num">${esc(fmt(opts.umbrella_current, 1))}°</b>.`);
   }
   let pickerDef = null;
   let ready = false; // coordPicker calls onChange while it is being built
@@ -141,8 +157,8 @@ export async function openOrbpathDialog() {
   const unitStart = h('span', { class: 'od-unit' });
   const unitEnd = h('span', { class: 'od-unit' });
   const coordGrid = h('div', { class: 'od-grid' },
-    h('label', null, h('span', { class: 'lbl', text: '始めの値' }), h('span', { class: 'od-inrow' }, start, unitStart)),
-    h('label', null, h('span', { class: 'lbl', text: '終わりの値' }), h('span', { class: 'od-inrow' }, end, unitEnd)));
+    h('label', null, h('span', { class: 'lbl', text: L('始めの値', 'Start value') }), h('span', { class: 'od-inrow' }, start, unitStart)),
+    h('label', null, h('span', { class: 'lbl', text: L('終わりの値', 'End value') }), h('span', { class: 'od-inrow' }, end, unitEnd)));
   const coordPart = h('div', { class: 'od-part' }, kindSeg, pickBox, umbBox, coordGrid);
   const picker = coordPicker(pickBox, {
     types: ['bond', 'angle', 'dihedral'],
@@ -159,13 +175,13 @@ export async function openOrbpathDialog() {
   // ---- interpolation part
   const srcSeg = h('div', { class: 'seg seg-small od-src' });
   const srcBtns = {};
-  for (const [k, label] of [['paste', '貼り付け（XYZ）'], ['file', 'ファイル'], ['sample', 'サンプル分子']]) {
+  for (const [k, label] of [['paste', L('貼り付け（XYZ）', 'Paste (XYZ)')], ['file', L('ファイル', 'File')], ['sample', L('サンプル分子', 'Sample molecules')]]) {
     const b = h('button', { type: 'button', text: label, 'data-source': k });
     b.addEventListener('click', () => { last.source = k; render(); });
     srcBtns[k] = b;
     srcSeg.append(b);
   }
-  const area = h('textarea', { class: 'od-xyz', rows: '7', spellcheck: 'false', placeholder: `${state.structure.natoms}\nコメント\n${state.structure.atoms.map((a) => `${a.el}  x  y  z`).slice(0, 3).join('\n')}\n…` });
+  const area = h('textarea', { class: 'od-xyz', rows: '7', spellcheck: 'false', placeholder: `${state.structure.natoms}\n${L('コメント', 'comment')}\n${state.structure.atoms.map((a) => `${a.el}  x  y  z`).slice(0, 3).join('\n')}\n…` });
   area.value = last.text;
   area.addEventListener('input', () => { last.text = area.value; });
   const fileIn = h('input', { type: 'file', accept: '.xyz,.sdf,.mol,.txt' });
@@ -176,34 +192,35 @@ export async function openOrbpathDialog() {
     const f = fileIn.files && fileIn.files[0];
     if (!f) return;
     const rd = new FileReader();
-    rd.onload = () => { fileText = String(rd.result || ''); fileName = f.name; fileInfo.textContent = `${f.name} を読み込みました．`; };
+    rd.onload = () => { fileText = String(rd.result || ''); fileName = f.name; fileInfo.textContent = L(`${f.name} を読み込みました．`, `${f.name} was loaded.`); };
     rd.readAsText(f);
   });
   const sampleSel = h('select', { 'data-field': 'sample' });
-  sampleSel.innerHTML = (opts.targets || []).map((x) => `<option value="${esc(x.id)}">${esc(x.label)}（${x.formula_html}）</option>`).join('')
-    || '<option value="">（同じ原子を同じ順に並べたサンプルはありません）</option>';
+  sampleSel.innerHTML = (opts.targets || []).map((x) => `<option value="${esc(x.id)}">${esc(x.label)}${L('（', ' (')}${x.formula_html}${L('）', ')')}</option>`).join('')
+    || `<option value="">${L('（同じ原子を同じ順に並べたサンプルはありません）', '(no sample has the same atoms in the same order)')}</option>`;
   if (last.sample) sampleSel.value = last.sample;
   sampleSel.addEventListener('change', () => { last.sample = sampleSel.value; });
   const methodSel = h('select', { 'data-field': 'method' });
-  methodSel.innerHTML = '<option value="auto">自動（中心原子があればそのまわりで，結合長を保つ）</option><option value="cartesian">直交座標で直線的に</option>';
+  methodSel.innerHTML = `<option value="auto">${L('自動（中心原子があればそのまわりで，結合長を保つ）', 'Automatic (about the central atom if there is one, keeping the bond lengths)')}</option>`
+    + `<option value="cartesian">${L('直交座標で直線的に', 'Linear in Cartesian coordinates')}</option>`;
   methodSel.value = last.method;
   methodSel.addEventListener('change', () => { last.method = methodSel.value; });
   const pasteBox = h('div', null, area);
   const fileBox = h('div', null, fileIn, fileInfo);
   const sampleBox = h('div', null, sampleSel);
   const interpPart = h('div', { class: 'od-part' },
-    h('p', { class: 'sub', text: '作業中の構造（左端）から 2 つ目の構造（右端）まで，あいだの構造を補間でつくります．2 つ目の構造は，同じ原子を同じ順番で並べてください．向きと位置は自動でそろえます．' }),
+    h('p', { class: 'sub', text: L('作業中の構造（左端）から 2 つ目の構造（右端）まで，あいだの構造を補間でつくります．2 つ目の構造は，同じ原子を同じ順番で並べてください．向きと位置は自動でそろえます．', 'The structures between the working structure (left end) and the second structure (right end) are made by interpolation. The second structure must have the same atoms in the same order. Its orientation and position are matched automatically.') }),
     srcSeg, pasteBox, fileBox, sampleBox,
-    h('label', { class: 'od-method' }, h('span', { class: 'lbl', text: 'あいだの構造のつくり方' }), methodSel));
+    h('label', { class: 'od-method' }, h('span', { class: 'lbl', text: L('あいだの構造のつくり方', 'How to make the structures in between') }), methodSel));
   // ---- common part
   const common = h('div', { class: 'od-grid' },
-    h('label', null, h('span', { class: 'lbl', text: '点の数' }), nPts),
-    h('label', null, h('span', { class: 'lbl', text: '追いかける空軌道の数' }), nVirt));
+    h('label', null, h('span', { class: 'lbl', text: L('点の数', 'Number of points') }), nPts),
+    h('label', null, h('span', { class: 'lbl', text: L('追いかける空軌道の数', 'Virtual orbitals to follow') }), nVirt));
   const est = h('div', { class: 'estimate', text: S.estimating });
   const err = h('div', { class: 'banner banner-bad', hidden: true });
-  const corrNote = h('div', { class: 'sub od-corrnote', hidden: !['mp2', 'ccsd', 'ccsd_t'].includes(state.settings.theory), text: '相関法（MP2 / CCSD）を選んでいますが，この図は HF の軌道とエネルギーで描きます．' });
+  const corrNote = h('div', { class: 'sub od-corrnote', hidden: !['mp2', 'ccsd', 'ccsd_t'].includes(state.settings.theory), text: L('相関法（MP2 / CCSD）を選んでいますが，この図は HF の軌道とエネルギーで描きます．', 'A correlated method (MP2 / CCSD) is selected, but this diagram is drawn with the HF orbitals and energies.') });
   const body = h('div', { class: 'scan-dialog od-dialog' },
-    h('p', { class: 'sub', text: '構造を少しずつ変えて各点で SCF を計算し，となりの点どうしの軌道の重なりで線をつなぎます．線の色は経路全体に共通な点群の既約表現，両端のラベルはそれぞれの構造の点群の既約表現です．' }),
+    h('p', { class: 'sub', text: L('構造を少しずつ変えて各点で SCF を計算し，となりの点どうしの軌道の重なりで線をつなぎます．線の色は経路全体に共通な点群の既約表現，両端のラベルはそれぞれの構造の点群の既約表現です．', 'Changes the structure in small steps, runs an SCF at each point and connects the lines by the overlap of the orbitals of neighboring points. The line color shows the irreducible representation in the point group common to the whole path; the labels at the two ends are irreducible representations in the point groups of those structures.') }),
     modeSeg, coordPart, interpPart, common, corrNote, err, est);
 
   function setDefaults() {
@@ -248,28 +265,28 @@ export async function openOrbpathDialog() {
     const num = (el) => parseFloat(String(el.value).replace('−', '-'));
     const n = parseInt(nPts.value, 10);
     const nv = parseInt(nVirt.value, 10);
-    if (!(n >= 3 && n <= 61)) return { error: '点の数は 3 から 61 の間にしてください．' };
-    if (!(nv >= 0 && nv <= (opts.n_virtual_max || 40))) return { error: `空軌道の数は 0 から ${opts.n_virtual_max || 40} の間にしてください．` };
+    if (!(n >= 3 && n <= 61)) return { error: L('点の数は 3 から 61 の間にしてください．', 'The number of points must be between 3 and 61.') };
+    if (!(nv >= 0 && nv <= (opts.n_virtual_max || 40))) return { error: L(`空軌道の数は 0 から ${opts.n_virtual_max || 40} の間にしてください．`, `The number of virtual orbitals must be between 0 and ${opts.n_virtual_max || 40}.`) };
     if (last.mode === 'coord') {
       const a = num(start);
       const b = num(end);
-      if (!isFinite(a) || !isFinite(b) || a === b) return { error: '始めと終わりの値を，違う数値で入れてください．' };
+      if (!isFinite(a) || !isFinite(b) || a === b) return { error: L('始めと終わりの値を，違う数値で入れてください．', 'Enter two different numbers for the start and the end value.') };
       if (last.coordKind === 'umbrella') {
         return { o: { kind: 'coordinate', type: 'umbrella', atoms: opts.ax3, start: a, end: b, n_points: n, n_virtual: nv } };
       }
-      if (!pickerDef) return { error: '変える座標を選んでください．' };
+      if (!pickerDef) return { error: L('変える座標を選んでください．', 'Choose the coordinate to change.') };
       return { o: { kind: 'coordinate', type: pickerDef.type, atoms: pickerDef.atoms, start: a, end: b, n_points: n, n_virtual: nv } };
     }
     const o = { kind: 'interpolate', method: methodSel.value, n_points: n, n_virtual: nv };
     if (last.source === 'paste') {
-      if (!area.value.trim()) return { error: '2 つ目の構造の XYZ を貼り付けてください．' };
+      if (!area.value.trim()) return { error: L('2 つ目の構造の XYZ を貼り付けてください．', 'Paste the XYZ text of the second structure.') };
       o.target_text = area.value;
     } else if (last.source === 'file') {
-      if (!fileText) return { error: '2 つ目の構造のファイルを選んでください．' };
+      if (!fileText) return { error: L('2 つ目の構造のファイルを選んでください．', 'Choose the file of the second structure.') };
       o.target_text = fileText;
       o.target_filename = fileName;
     } else {
-      if (!sampleSel.value) return { error: '使えるサンプル分子がありません．貼り付けかファイルで指定してください．' };
+      if (!sampleSel.value) return { error: L('使えるサンプル分子がありません．貼り付けかファイルで指定してください．', 'There is no sample molecule that fits. Paste the structure or choose a file.') };
       o.target_example = sampleSel.value;
     }
     return { o };
@@ -287,7 +304,7 @@ export async function openOrbpathDialog() {
       if (!e.ok) { est.className = 'estimate bad'; est.textContent = e.message || S.unknownError; return; }
       const sec = e.seconds && typeof e.seconds.orbpath === 'number' ? fmtDuration(e.seconds.orbpath) : '–';
       est.className = `estimate${e.cost && e.cost.orbpath === 'heavy' ? ' heavy' : ''}`;
-      est.innerHTML = `<b>${esc(`SCF ${n} 回（点が追加されることがあります）: ${sec}`)}</b>`;
+      est.innerHTML = `<b>${esc(L(`SCF ${n} 回（点が追加されることがあります）: ${sec}`, `${n} SCF calculations (points may be added): ${sec}`))}</b>`;
     } catch (ex) {
       if (my !== estSeq) return;
       est.className = 'estimate bad';
@@ -339,22 +356,22 @@ function initTab(page) {
   const head = h('div', { class: 'od-head' });
   // controls
   const valSeg = h('div', { class: 'seg seg-small' });
-  const valBtns = [[true, '価電子付近'], [false, 'すべて']].map(([v, l]) => {
+  const valBtns = [[true, L('価電子付近', 'Valence')], [false, L('すべて', 'All')]].map(([v, l]) => {
     const b = h('button', { type: 'button', text: l });
     b.addEventListener('click', () => { view.valence = v; renderAll(); });
     valSeg.append(b);
     return [v, b];
   });
-  const virtSel = h('select', { class: 'od-virt', 'aria-label': '空軌道の数' });
+  const virtSel = h('select', { class: 'od-virt', 'aria-label': L('空軌道の数', 'Number of virtual orbitals') });
   virtSel.addEventListener('change', () => { view.nVirtual = parseInt(virtSel.value, 10); renderAll(); });
   const chSeg = h('div', { class: 'seg seg-small' });
   const bFig = h('button', { class: 'btn btn-small', type: 'button', text: S.saveFigure });
   const bCsv = h('button', { class: 'btn btn-small', type: 'button', text: S.saveCsv });
-  const bXyz = h('button', { class: 'btn btn-small', type: 'button', text: '構造を XYZ で保存' });
+  const bXyz = h('button', { class: 'btn btn-small', type: 'button', text: L('構造を XYZ で保存', 'Save XYZ') });
   bFig.addEventListener('click', () => saveSvgFigure(figureSvg(), 'orbital_path'));
   bCsv.addEventListener('click', () => exportFile({ what: 'orbpath_csv' }));
   bXyz.addEventListener('click', () => exportFile({ what: 'orbpath_xyz' }));
-  const tools = h('div', { class: 'ctl-row' }, valSeg, h('label', { class: 'od-virt-lbl' }, h('span', { text: '空軌道' }), virtSel), chSeg,
+  const tools = h('div', { class: 'ctl-row' }, valSeg, h('label', { class: 'od-virt-lbl' }, h('span', { text: L('空軌道', 'Virtual') }), virtSel), chSeg,
     h('span', { class: 'spacer' }), bFig, bCsv, bXyz);
   const box = h('div', { class: 'diagram-box od-box' });
   const svg = document.createElementNS(SVGNS, 'svg');
@@ -362,19 +379,19 @@ function initTab(page) {
   const tip = h('div', { class: 'tooltip', hidden: true });
   box.append(svg, tip);
   // slider along the path
-  const slider = h('input', { type: 'range', min: '0', max: '1', step: '1', value: '0', class: 'od-slider', 'aria-label': '経路上の位置' });
+  const slider = h('input', { type: 'range', min: '0', max: '1', step: '1', value: '0', class: 'od-slider', 'aria-label': L('経路上の位置', 'Position on the path') });
   const sliderTxt = h('span', { class: 'od-slider-txt num' });
-  const bPlay = h('button', { class: 'btn btn-small', type: 'button', text: '▶ 動かす' });
-  const bBack = h('button', { class: 'btn btn-small btn-ghost', type: 'button', text: '作業中の構造に戻す' });
-  const sliderRow = h('div', { class: 'ctl-row od-slider-row' }, h('span', { class: 'lbl', text: '経路上の位置' }), slider, sliderTxt, bPlay, bBack);
-  const hint = h('div', { class: 'hint dos-hint', text: '線の上をクリックすると，その点の構造でその軌道を 3D 表示に出します．スライダーで構造を経路に沿って動かせます．' });
+  const bPlay = h('button', { class: 'btn btn-small', type: 'button', text: L('▶ 動かす', '▶ Play') });
+  const bBack = h('button', { class: 'btn btn-small btn-ghost', type: 'button', text: L('作業中の構造に戻す', 'Back to working structure') });
+  const sliderRow = h('div', { class: 'ctl-row od-slider-row' }, h('span', { class: 'lbl', text: L('経路上の位置', 'Position on the path') }), slider, sliderTxt, bPlay, bBack);
+  const hint = h('div', { class: 'hint dos-hint', text: L('線の上をクリックすると，その点の構造でその軌道を 3D 表示に出します．スライダーで構造を経路に沿って動かせます．', 'Click a line to show that orbital in 3D at the structure of that point. The slider moves the structure along the path.') });
   // energies
   const sumChk = h('input', { type: 'checkbox' });
   sumChk.addEventListener('change', () => { view.showSum = sumChk.checked; renderEnergy(); });
   const bFigE = h('button', { class: 'btn btn-small', type: 'button', text: S.saveFigure });
   bFigE.addEventListener('click', () => { if (chartE) saveSvgFigure(chartE.toSvg(), 'orbital_path_energy', { drop: '.hit' }); });
-  const eHead = h('div', { class: 'ctl-row od-ehead' }, h('b', { text: '全エネルギー' }),
-    h('label', { class: 'od-chk' }, sumChk, h('span', { text: '占有軌道エネルギーの和も表示（ウォルシュ則）' })), h('span', { class: 'spacer' }), bFigE);
+  const eHead = h('div', { class: 'ctl-row od-ehead' }, h('b', { text: L('全エネルギー', 'Total energy') }),
+    h('label', { class: 'od-chk' }, sumChk, h('span', { text: L('占有軌道エネルギーの和も表示（ウォルシュ則）', 'Also show the sum of the occupied orbital energies (Walsh rule)') })), h('span', { class: 'spacer' }), bFigE);
   const eBox = h('div', { class: 'diagram-box od-ebox' });
   const walshTxt = h('div', { class: 'sub od-walsh' });
   const text = h('div', { class: 'card od-text' });
@@ -382,7 +399,7 @@ function initTab(page) {
   const content = h('div', { class: 'dos-content od-content' }, stale, head, tools, box, sliderRow, hint, text, corr, eHead, eBox, walshTxt);
   page.append(empty, content);
   el = { empty, content, stale, head, valBtns, virtSel, chSeg, box, svg, tip, slider, sliderTxt, bPlay, bBack, text, corr, eBox, walshTxt, sumChk };
-  chartE = new Chart(eBox, { xLabel: '', yLabel: '相対エネルギー (kJ/mol)', onPick: (id, i) => setCursor(i, true) });
+  chartE = new Chart(eBox, { xLabel: '', yLabel: L('相対エネルギー (kJ/mol)', 'Relative energy (kJ/mol)'), onPick: (id, i) => setCursor(i, true) });
   // interactions
   svg.addEventListener('click', (e) => {
     if (!lastModel) return;
@@ -429,9 +446,12 @@ function hover(e) {
   const pt = res.points[hit.point];
   const lab = l.labels[hit.point] || `MO ${l.mo_index[hit.point]}`;
   const brk = (res.broken || []).some((b) => b.index === hit.point && b.ids.includes(l.id));
-  el.tip.innerHTML = `<div class="tip-title">${esc(lab)}（線 ${esc(l.label_start || '?')} → ${esc(l.label_end || '?')}，経路の既約表現 ${l.irrep_path_html || '–'}）</div>`
-    + `<div class="num">${esc(fmtX(res, pt.x))}，${groupHtml(pt.point_group)}，ε = ${esc(fmt(l.energies_ev[hit.point], 3))} eV，占有数 ${esc(fmt(l.occ[hit.point], 0))}</div>`
-    + (brk ? '<div class="od-tip-warn">▲ この点では SCF の解が対称性を破っています（同じラベルの軌道が縮退していません）．</div>' : '');
+  el.tip.innerHTML = `<div class="tip-title">${esc(lab)}${L(`（線 ${esc(l.label_start || '?')} → ${esc(l.label_end || '?')}，経路の既約表現 ${l.irrep_path_html || '–'}）`,
+    ` (line ${esc(l.label_start || '?')} → ${esc(l.label_end || '?')}, irrep of the path ${l.irrep_path_html || '–'})`)}</div>`
+    + `<div class="num">${[esc(fmtX(res, pt.x)), groupHtml(pt.point_group), `ε = ${esc(fmt(l.energies_ev[hit.point], 3))} eV`,
+      `${L('占有数', 'occupation number')} ${esc(fmt(l.occ[hit.point], 0))}`].join(COMMA)}</div>`
+    + (brk ? `<div class="od-tip-warn">${L('▲ この点では SCF の解が対称性を破っています（同じラベルの軌道が縮退していません）．',
+      '▲ At this point the SCF solution breaks the symmetry (orbitals with the same label are not degenerate).')}</div>` : '');
   el.tip.hidden = false;
   const W = el.box.clientWidth;
   const tw = el.tip.offsetWidth;
@@ -453,8 +473,8 @@ async function selectOrbital(lineId, point) {
   const lab = l.labels[point] || `MO ${l.mo_index[point]}`;
   await showCustomCube({
     key: `orbpath:${res.id}:${lineId}:${point}`,
-    title: `${lab}（${fmtX(res, pt.x)}，${pt.point_group === 'Dinfh' ? 'D∞h' : pt.point_group === 'Cinfv' ? 'C∞v' : pt.point_group}）`,
-    subtitle: `ε = ${fmt(l.energies_ev[point], 3)} eV，線 ${l.label_start || '?'} → ${l.label_end || '?'}`,
+    title: `${lab}${L('（', ' (')}${fmtX(res, pt.x)}${COMMA}${pt.point_group === 'Dinfh' ? 'D∞h' : pt.point_group === 'Cinfv' ? 'C∞v' : pt.point_group}${L('）', ')')}`,
+    subtitle: `ε = ${fmt(l.energies_ev[point], 3)} eV${COMMA}${L('線', 'line')} ${l.label_start || '?'} → ${l.label_end || '?'}`,
     load: () => getRoute(`/api/orbpath/cube?point=${point}&line=${encodeURIComponent(lineId)}&points=60`, true),
     coords: pt.coords,
   });
@@ -468,7 +488,8 @@ function setCursor(i, preview) {
   el.slider.value = String(i);
   if (preview) {
     const pt = res.points[i];
-    previewGeometry(pt.coords, { label: `経路の点 ${i + 1}/${res.points.length}: ${fmtX(res, pt.x)}（${pt.point_group}）` });
+    previewGeometry(pt.coords, { label: L(`経路の点 ${i + 1}/${res.points.length}: ${fmtX(res, pt.x)}（${pt.point_group}）`,
+      `Path point ${i + 1}/${res.points.length}: ${fmtX(res, pt.x)} (${pt.point_group})`) });
   }
   renderDiagram();
   renderSliderText();
@@ -486,7 +507,7 @@ function play() {
   const frames = res.points.map((p) => p.coords);
   stopPlay = playGeometries(frames, {
     fps: 6,
-    label: '経路に沿って構造を動かしています',
+    label: L('経路に沿って構造を動かしています', 'Moving the structure along the path'),
     onFrame: (i) => {
       view.cursor = i;
       el.slider.value = String(i);
@@ -499,9 +520,9 @@ function play() {
 
 function renderSliderText() {
   const res = state.results.orbpath;
-  if (!res || view.cursor === null) { el.sliderTxt.innerHTML = '（作業中の構造を表示中）'; return; }
+  if (!res || view.cursor === null) { el.sliderTxt.innerHTML = L('（作業中の構造を表示中）', '(showing the working structure)'); return; }
   const pt = res.points[view.cursor];
-  el.sliderTxt.innerHTML = `${esc(fmtX(res, pt.x))}，${groupHtml(pt.point_group)}，ΔE = ${esc(fmt(pt.e_rel_kjmol, 1))} kJ/mol${pt.inserted ? '（追加した点）' : ''}`;
+  el.sliderTxt.innerHTML = [esc(fmtX(res, pt.x)), groupHtml(pt.point_group), `ΔE = ${esc(fmt(pt.e_rel_kjmol, 1))} kJ/mol${pt.inserted ? L('（追加した点）', ' (added point)') : ''}`].join(COMMA);
 }
 
 function model(res, W, H, interactive) {
@@ -515,9 +536,15 @@ function renderDiagram() {
   const res = state.results.orbpath;
   if (!res || !el.box) return;
   const W = el.box.clientWidth;
-  const H = el.box.clientHeight;
   if (!W) return; // hidden tab: drawn when shown (ResizeObserver)
+  // the height of the style sheet, or more when the names of many orbitals need it
+  const css = el.box.style.minHeight;
+  el.box.style.minHeight = '';
+  const H = el.box.clientHeight;
   const mdl = model(res, W, H, true);
+  const need = mdl.g.H > H ? `${mdl.g.H + el.box.offsetHeight - H}px` : '';
+  el.box.style.minHeight = need;
+  if (need !== css && el.box.clientWidth !== W) { renderDiagram(); return; } // a scroll bar appeared
   lastModel = mdl;
   el.svg.setAttribute('viewBox', `0 0 ${mdl.g.W} ${mdl.g.H}`);
   el.svg.setAttribute('width', mdl.g.W);
@@ -549,11 +576,11 @@ function renderEnergy() {
   const res = state.results.orbpath;
   if (!res || !chartE) return;
   const xs = res.points.map((p) => p.x);
-  const ser = [{ id: 'etot', type: 'markers', connect: true, x: xs, y: res.points.map((p) => p.e_rel_kjmol), color: '#15202B', label: '全エネルギー（最小を 0）', pickable: true }];
+  const ser = [{ id: 'etot', type: 'markers', connect: true, x: xs, y: res.points.map((p) => p.e_rel_kjmol), color: '#15202B', label: L('全エネルギー（最小を 0）', 'Total energy (minimum = 0)'), pickable: true }];
   if (view.showSum) {
     const s = res.points.map((p) => p.sum_occ_ev);
     const m = Math.min(...s);
-    ser.push({ id: 'sum', type: 'markers', connect: true, x: xs, y: s.map((v) => (v - m) * KJ_PER_EV), color: '#D1342F', dash: '5 4', label: '占有軌道エネルギーの和（最小を 0）', pickable: true });
+    ser.push({ id: 'sum', type: 'markers', connect: true, x: xs, y: s.map((v) => (v - m) * KJ_PER_EV), color: '#D1342F', dash: '5 4', label: L('占有軌道エネルギーの和（最小を 0）', 'Sum of occupied orbital energies (minimum = 0)'), pickable: true });
   }
   chartE.setOptions({ xLabel: res.path.label || '' });
   chartE.setSeries(ser);
@@ -561,10 +588,12 @@ function renderEnergy() {
   const w = res.walsh;
   const agree = Math.abs(w.x_min_e_tot - w.x_min_sum_occ) < 1e-9;
   const xs0 = res.path.x;
-  const edge = (x) => (Math.abs(x - xs0[0]) < 1e-9 || Math.abs(x - xs0[xs0.length - 1]) < 1e-9 ? '（範囲の端．範囲の外にもっと低い所があるかもしれません）' : '');
-  el.walshTxt.innerHTML = `全エネルギーがいちばん低いのは <b>${esc(fmtX(res, w.x_min_e_tot))}</b>${edge(w.x_min_e_tot)}，占有軌道エネルギーの和がいちばん低いのは <b>${esc(fmtX(res, w.x_min_sum_occ))}</b>${edge(w.x_min_sum_occ)} です．`
-    + (agree ? '今回は 2 つの最小の位置が一致しています．' : '今回は 2 つの最小の位置がずれています．')
-    + 'ウォルシュ則（占有軌道エネルギーの和の変化で分子の形を予想する）は定性的な目安で，核どうしの反発や電子どうしの反発を正しく数えていないため，形の傾向（曲がるか直線か）は当たっても，角度の値までは当たりません．';
+  const edge = (x) => (Math.abs(x - xs0[0]) < 1e-9 || Math.abs(x - xs0[xs0.length - 1]) < 1e-9 ? L('（範囲の端．範囲の外にもっと低い所があるかもしれません）', ' (edge of the range; the energy may be lower outside the range)') : '');
+  el.walshTxt.innerHTML = L(`全エネルギーがいちばん低いのは <b>${esc(fmtX(res, w.x_min_e_tot))}</b>${edge(w.x_min_e_tot)}，占有軌道エネルギーの和がいちばん低いのは <b>${esc(fmtX(res, w.x_min_sum_occ))}</b>${edge(w.x_min_sum_occ)} です．`,
+    `The total energy is lowest at <b>${esc(fmtX(res, w.x_min_e_tot))}</b>${edge(w.x_min_e_tot)}, the sum of the occupied orbital energies at <b>${esc(fmtX(res, w.x_min_sum_occ))}</b>${edge(w.x_min_sum_occ)}. `)
+    + (agree ? L('今回は 2 つの最小の位置が一致しています．', 'Here the two minima are at the same position. ') : L('今回は 2 つの最小の位置がずれています．', 'Here the two minima are at different positions. '))
+    + L('ウォルシュ則（占有軌道エネルギーの和の変化で分子の形を予想する）は定性的な目安で，核どうしの反発や電子どうしの反発を正しく数えていないため，形の傾向（曲がるか直線か）は当たっても，角度の値までは当たりません．',
+      'The Walsh rule (predicting the shape of a molecule from the change of the sum of the occupied orbital energies) is a qualitative guide. It does not count the repulsion between the nuclei and between the electrons correctly, so it can give the trend of the shape (bent or linear) but not the value of the angle.');
 }
 
 function renderEnergyCursor() {
@@ -576,25 +605,29 @@ function renderEnergyCursor() {
 function renderText(res) {
   const notes = (res.notes || []).map((n) => `<li>${esc(n)}</li>`).join('');
   const ov = res.min_overlap2 && res.min_overlap2.length ? Math.min(...res.min_overlap2) : null;
-  el.text.innerHTML = `<h3>線の動き</h3><ul class="od-list">${(res.summary || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`
-    + `<div class="sub">となりの点どうしの軌道の重なり（2 乗）の最小値: <span class="num">${ov === null ? '–' : esc(fmt(ov, 3))}</span>（1 に近いほど線のつなぎ方が確か）．`
-    + `点の数 ${res.points.length}${res.inserted ? `（うち追加 ${res.inserted}）` : ''}，計算時間 ${esc(fmtDuration(res.timing_s))}．</div>`
+  el.text.innerHTML = `<h3>${L('線の動き', 'How the lines move')}</h3><ul class="od-list">${(res.summary || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`
+    + L(`<div class="sub">となりの点どうしの軌道の重なり（2 乗）の最小値: <span class="num">${ov === null ? '–' : esc(fmt(ov, 3))}</span>（1 に近いほど線のつなぎ方が確か）．`
+    + `点の数 ${res.points.length}${res.inserted ? `（うち追加 ${res.inserted}）` : ''}，計算時間 ${esc(fmtDuration(res.timing_s))}．</div>`,
+    `<div class="sub">Smallest squared overlap between orbitals of neighboring points: <span class="num">${ov === null ? '–' : esc(fmt(ov, 3))}</span> (the closer to 1, the more reliable the connection of the lines). `
+    + `${res.points.length} points${res.inserted ? ` (${res.inserted} of them added)` : ''}, calculation time ${esc(fmtDuration(res.timing_s))}.</div>`)
     + (notes ? `<ul class="od-notes">${notes}</ul>` : '');
   const cs = res.correlation || [];
   el.corr.hidden = !cs.length;
   if (!cs.length) return;
-  let s = '<h3>既約表現の対応（相関）</h3>';
+  let s = `<h3>${L('既約表現の対応（相関）', 'Correlation of the irreducible representations')}</h3>`;
   for (const c of cs) {
-    const side = c.end === 'start' ? '左端' : '右端';
-    s += `<div class="od-corr-head">${side}の ${c.group_html} → 経路の点群 ${c.path_group_html}</div><table class="od-corr-table"><tbody>`;
+    const side = c.end === 'start' ? L('左端', 'Left end') : L('右端', 'Right end');
+    s += `<div class="od-corr-head">${side}${L('の', ':')} ${c.group_html} → ${L('経路の点群', 'path group')} ${c.path_group_html}</div><table class="od-corr-table"><tbody>`;
     for (const r of c.rows) {
-      s += `<tr><td>${r.irrep_html}</td><td>→</td><td>${r.path_html}</td><td class="sub">${esc(r.sets.join('，'))}${r.consistent ? '' : '（線によって違う）'}</td></tr>`;
+      s += `<tr><td>${r.irrep_html}</td><td>→</td><td>${r.path_html}</td><td class="sub">${esc(r.sets.join(COMMA))}${r.consistent ? '' : L('（線によって違う）', ' (differs from line to line)')}</td></tr>`;
     }
     s += '</tbody></table>';
     if (c.crystod) {
       s += c.crystod.matching.length
-        ? `<div class="sub">CrystOD の相関表（${esc(c.crystod.columns[c.crystod.matching[0]])}）と一致します${c.crystod.columns.length > 1 ? `（相関表には向きの違う列が ${c.crystod.columns.length} 個あります）` : ''}．</div>`
-        : '<div class="sub">CrystOD の相関表のどの列とも一致しませんでした（見つからなかった既約表現があるか，線のつなぎ方に問題があります）．</div>';
+        ? L(`<div class="sub">CrystOD の相関表（${esc(c.crystod.columns[c.crystod.matching[0]])}）と一致します${c.crystod.columns.length > 1 ? `（相関表には向きの違う列が ${c.crystod.columns.length} 個あります）` : ''}．</div>`,
+          `<div class="sub">Agrees with the correlation table of CrystOD (${esc(c.crystod.columns[c.crystod.matching[0]])})${c.crystod.columns.length > 1 ? ` (the table has ${c.crystod.columns.length} columns for different orientations)` : ''}.</div>`)
+        : `<div class="sub">${L('CrystOD の相関表のどの列とも一致しませんでした（見つからなかった既約表現があるか，線のつなぎ方に問題があります）．',
+          'Agrees with no column of the correlation table of CrystOD (some irreducible representations were not found, or the lines are connected incorrectly).')}</div>`;
     }
   }
   el.corr.innerHTML = s;
@@ -618,18 +651,18 @@ function renderAll() {
   const why = staleReason(res);
   el.stale.hidden = !why;
   el.stale.className = why === 'settings' ? 'banner banner-warn' : 'banner banner-info';
-  el.stale.textContent = why === 'settings' ? '計算したあとで設定が変わりました．今の設定の図にするには再計算してください．'
-    : why === 'structure' ? 'この図は，以前の作業構造から始めた経路で計算したものです（図の中の構造はそのまま使えます）．' : '';
-  const corr = ['mp2', 'ccsd', 'ccsd_t'].includes(res.settings.theory) ? '（HF の軌道）' : '';
+  el.stale.textContent = why === 'settings' ? L('計算したあとで設定が変わりました．今の設定の図にするには再計算してください．', 'The settings have changed since this calculation. Run the calculation again to get the diagram for the current settings.')
+    : why === 'structure' ? L('この図は，以前の作業構造から始めた経路で計算したものです（図の中の構造はそのまま使えます）．', 'This diagram was calculated along a path that starts from an earlier working structure (the structures in the diagram can still be used).') : '';
+  const corr = ['mp2', 'ccsd', 'ccsd_t'].includes(res.settings.theory) ? L('（HF の軌道）', ' (HF orbitals)') : '';
   el.head.innerHTML = `<b>${groupHtml(res.start_group)} → ${groupHtml(res.path_group)} → ${groupHtml(res.end_group)}</b>`
-    + `<span class="sub">　${esc(methodLine(res))}${corr}，${esc(res.path.label)}，${esc(fmtX(res, res.path.x[0]))} → ${esc(fmtX(res, res.path.x[res.path.x.length - 1]))}</span>`;
+    + `<span class="sub">${L('　', ' ')}${esc(methodLine(res))}${corr}${COMMA}${esc(res.path.label)}${COMMA}${esc(fmtX(res, res.path.x[0]))} → ${esc(fmtX(res, res.path.x[res.path.x.length - 1]))}</span>`;
   for (const [v, b] of el.valBtns) b.classList.toggle('on', view.valence === v);
   const nv = res.lines.filter((l) => l.channel === view.channel && isVirtual(l)).length;
-  el.virtSel.innerHTML = Array.from({ length: nv + 1 }, (_, k) => `<option value="${k}"${k === view.nVirtual ? ' selected' : ''}>${k} 本</option>`).join('');
+  el.virtSel.innerHTML = Array.from({ length: nv + 1 }, (_, k) => `<option value="${k}"${k === view.nVirtual ? ' selected' : ''}>${k}${L(' 本', '')}</option>`).join('');
   el.chSeg.innerHTML = '';
   el.chSeg.hidden = res.channels.length < 2;
   for (const c of res.channels) {
-    const b = h('button', { type: 'button', text: c === 'alpha' ? 'α スピン' : c === 'beta' ? 'β スピン' : c, class: view.channel === c ? 'on' : '' });
+    const b = h('button', { type: 'button', text: c === 'alpha' ? L('α スピン', 'α spin') : c === 'beta' ? L('β スピン', 'β spin') : c, class: view.channel === c ? 'on' : '' });
     b.addEventListener('click', () => { view.channel = c; renderAll(); });
     el.chSeg.append(b);
   }
@@ -655,7 +688,7 @@ registerAction({
 });
 
 registerJob({
-  kind: 'orbpath', label: 'ウォルシュ図・相関図の計算', resultKey: 'orbpath', tab: 'orbpath',
+  kind: 'orbpath', label: L('ウォルシュ図・相関図の計算', 'Walsh / correlation diagram'), resultKey: 'orbpath', tab: 'orbpath',
   onStart: (job) => { job.odPoints = []; stopPlaying(); },
   onRetry: (job) => { job.odPoints = []; },
   onEvent: (ev, job) => {
@@ -663,7 +696,7 @@ registerJob({
     (job.odPoints = job.odPoints || []).push(ev);
   },
   jobPlot: (j) => (j.odPoints && j.odPoints.length
-    ? { title: '経路に沿った全エネルギー (eV)', points: j.odPoints.map((p) => ({ x: p.x, y: p.e_tot_ha * HA_EV })) }
+    ? { title: L('経路に沿った全エネルギー (eV)', 'Total energy along the path (eV)'), points: j.odPoints.map((p) => ({ x: p.x, y: p.e_tot_ha * HA_EV })) }
     : null),
 });
 

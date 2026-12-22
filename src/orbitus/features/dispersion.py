@@ -19,16 +19,21 @@ from __future__ import annotations
 
 from ..engine import calc, options
 from ..engine.d3 import d3bj
+from ..i18n import Text, tr
 from ..registry import register_route
 
 HARTREE_TO_KJMOL = 2625.4996394799   # CODATA 2018
 VALUES = ("none", "d3bj")
 MODEL = "D3(BJ)"
 WB97X_D3_LABEL = "ωB97X-D3(BJ)"
-WB97X_NOTE = ("ωB97X で分散力補正 D3(BJ) を選んだので，汎関数そのものが ωB97X から ωB97X-D3(BJ)"
-              "（ωB97X-V から VV10 を除いたもの）に変わりました．このため，補正なしの ωB97X との全エネルギーの差"
-              "（水で約 1 eV）は分散力補正エネルギーではありません．分散力補正エネルギーは E_disp の値です．"
-              "全エネルギーは同じ設定の計算どうしで比べてください．")
+WB97X_NOTE = Text("ωB97X で分散力補正 D3(BJ) を選んだので，汎関数そのものが ωB97X から ωB97X-D3(BJ)"
+                  "（ωB97X-V から VV10 を除いたもの）に変わりました．このため，補正なしの ωB97X との全エネルギーの差"
+                  "（水で約 1 eV）は分散力補正エネルギーではありません．分散力補正エネルギーは E_disp の値です．"
+                  "全エネルギーは同じ設定の計算どうしで比べてください．",
+                  "Because the dispersion correction D3(BJ) was chosen with ωB97X, the functional itself changed from ωB97X to "
+                  "ωB97X-D3(BJ) (ωB97X-V without VV10). The difference in total energy from ωB97X without the correction "
+                  "(about 1 eV for water) is therefore not the dispersion energy. The dispersion energy is the value of E_disp. "
+                  "Compare total energies only between calculations with the same settings.")
 
 
 def _functional_label(xc):
@@ -54,20 +59,25 @@ def normalize(value, s):
     if v in ("", "off", "false", "no"):
         v = "none"
     if v not in VALUES:
-        raise options.SettingsError("bad_settings", "分散力補正は「なし」か「D3(BJ)」から選んでください．")
+        raise options.SettingsError("bad_settings", tr("分散力補正は「なし」か「D3(BJ)」から選んでください．",
+                                                         "Choose \"None\" or \"D3(BJ)\" for the dispersion correction."))
     if v == "d3bj":
         if options.is_correlated(s):
             label = options.theory_label(s)
             raise options.SettingsError(
                 "dispersion_correlated",
-                f"{label} には分散力補正（D3(BJ)）を加えられません．{label} の電子相関にはもともと分散力が含まれています．"
-                "詳細設定の「分散力補正」を「なし」にしてください．")
+                tr(f"{label} には分散力補正（D3(BJ)）を加えられません．{label} の電子相関にはもともと分散力が含まれています．"
+                   "詳細設定の「分散力補正」を「なし」にしてください．",
+                   f"The dispersion correction (D3(BJ)) cannot be added to {label}. The electron correlation of {label} already "
+                   "contains dispersion. Set \"Dispersion correction\" in \"Advanced settings\" to \"None\"."))
         if s.get("theory") == "dft" and parameter_key(s) is None:
-            ok = "，".join(_functional_label(x) for x in d3bj.PARAMS if x != "hf")
+            ok = tr("，", ", ").join(_functional_label(x) for x in d3bj.PARAMS if x != "hf")
             raise options.SettingsError(
                 "dispersion_no_params",
-                f"汎関数 {_functional_label(s.get('xc'))} には D3(BJ) のパラメータがありません．"
-                f"分散力補正を「なし」にするか，{ok} のどれかを選んでください．")
+                tr(f"汎関数 {_functional_label(s.get('xc'))} には D3(BJ) のパラメータがありません．"
+                   f"分散力補正を「なし」にするか，{ok} のどれかを選んでください．",
+                   f"There are no D3(BJ) parameters for the functional {_functional_label(s.get('xc'))}. "
+                   f"Set the dispersion correction to \"None\", or choose one of {ok}."))
     return v
 
 
@@ -113,7 +123,7 @@ def result_hook(res, mf, mol, settings):
         d["functional_changed"] = True
         d["functional_label"] = WB97X_D3_LABEL
         d["functional_xc"] = "wb97x-d3bj (libxc HYB_GGA_XC_WB97X_V, VV10 off)"
-        d["functional_note"] = WB97X_NOTE
+        d["functional_note"] = str(WB97X_NOTE)
         res["theory_label"] = WB97X_D3_LABEL
     res["dispersion"] = d
 

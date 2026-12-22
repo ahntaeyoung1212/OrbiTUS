@@ -7,6 +7,9 @@
 # started with Start-Process -PassThru and waited for with a hard limit. The app
 # writes OutDir\report.json, OutDir\*.png and OutDir\server.log; this script adds
 # OutDir\app.log (a copy of %LOCALAPPDATA%\OrbiTUS\logs\orbitus.log).
+# -ExpectLanguage en (English edition): first starts the exe without a window and without any
+# language argument or variable, reads the page it serves and fails unless it says
+# <html lang="en">; the self-test then runs without --lang as well.
 # Exit codes of the app: 0 all steps passed, 1 a step failed, 2 no report in time.
 # PowerShell 5.1 compatible; keep this file ASCII-only (5.1 reads BOM-less files as ANSI).
 [CmdletBinding()]
@@ -14,7 +17,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$OutDir,
     # passed to the app (--self-test-timeout); this script waits 120 s longer, then kills
-    [int]$TimeoutSeconds = 900
+    [int]$TimeoutSeconds = 900,
+    [string]$ExpectLanguage = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -30,6 +34,42 @@ Write-Host "== self-test: $Exe"
 Write-Host "   output:    $OutDir"
 Write-Host "   TEMP:      $env:TEMP"
 Write-Host "   timeout:   $TimeoutSeconds s (+120 s before the process is killed)"
+
+if ($ExpectLanguage) {
+    # the edition file must decide: nothing else may set the language
+    Remove-Item Env:ORBITUS_LANG -ErrorAction SilentlyContinue
+    $checkDir = Join-Path $OutDir 'language-check'
+    New-Item -ItemType Directory -Force -Path $checkDir | Out-Null
+    # a settings file of its own (no "language" key), so that no user settings are read
+    $checkSettings = Join-Path $checkDir 'settings.json'
+    $json = @{ version = 1; workspace = (Join-Path $checkDir 'results') } | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($checkSettings, $json, (New-Object System.Text.UTF8Encoding $false))
+    # a free port of 127.0.0.1
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    $lang = $null
+    $c = Start-Process -FilePath $Exe -PassThru -ArgumentList ('--no-window --port {0} --settings "{1}"' -f $port, $checkSettings)
+    try {
+        $deadline = (Get-Date).AddSeconds(120)
+        while (-not $lang -and (Get-Date) -lt $deadline -and -not $c.HasExited) {
+            try {
+                $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 10
+                if ([string]$page.Content -match '<html[^>]*\slang="([^"]+)"') { $lang = $Matches[1] } else { $lang = '(none)' }
+            } catch {
+                Start-Sleep -Milliseconds 500      # not listening yet
+            }
+        }
+    } finally {
+        if (-not $c.HasExited) { & taskkill.exe /PID $c.Id /T /F | Out-Host }
+    }
+    Write-Host "== language of the page without --lang: '$lang' (expected '$ExpectLanguage')"
+    if ($lang -ne $ExpectLanguage) {
+        Write-Host '!! the app does not start in the language of its edition'
+        exit 1
+    }
+}
 
 # Start-Process joins -ArgumentList with spaces and does not quote: quote paths ourselves.
 $argLine = '--self-test "{0}" --self-test-timeout {1}' -f $OutDir, $TimeoutSeconds

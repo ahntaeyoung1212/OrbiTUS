@@ -31,16 +31,18 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..i18n import Text, tr
 from . import xyzio
 
 TYPES = ("bond", "angle", "dihedral")
 N_ATOMS = {"bond": 2, "angle": 3, "dihedral": 4}
 UNITS = {"bond": "Å", "angle": "°", "dihedral": "°"}
-NAMES_JA = {"bond": "結合長", "angle": "結合角", "dihedral": "二面角"}
+NAMES = {"bond": Text("結合長", "bond length"), "angle": Text("結合角", "bond angle"),
+         "dihedral": Text("二面角", "dihedral angle")}
 
 
 class MoveError(ValueError):
-    """A coordinate that cannot be set rigidly. ``code`` + Japanese ``message``."""
+    """A coordinate that cannot be set rigidly. ``code`` + ``message`` (current language)."""
 
     def __init__(self, code, message):
         super().__init__(message)
@@ -53,8 +55,10 @@ class RingError(MoveError):
 
     def __init__(self, message=None):
         super().__init__("ring_bond", message or
-                         "この結合は環の中にあるので，片側だけを動かすことができません（環がゆがみます）．"
-                         "環の外の結合・角・二面角を選んでください．")
+                         tr("この結合は環の中にあるので，片側だけを動かすことができません（環がゆがみます）．"
+                            "環の外の結合・角・二面角を選んでください．",
+                            "This bond is in a ring, so it is not possible to move only one side (the ring would be distorted). "
+                            "Choose a bond, angle or dihedral angle outside the ring."))
 
 
 # ------------------------------------------------------------------ topology
@@ -92,16 +96,20 @@ def side_atoms(adj, a, b):
     the fragment of b, which must not contain a (else ``MoveError``).
     """
     if a == b:
-        raise MoveError("bad_atoms", "同じ原子を 2 回選んでいます．別々の原子を選んでください．")
+        raise MoveError("bad_atoms", tr("同じ原子を 2 回選んでいます．別々の原子を選んでください．",
+                                        "The same atom is chosen twice. Choose different atoms."))
     bonded = b in adj[a]
     comp = _component(adj, b, (a, b) if bonded else None)
     if a in comp:
         if bonded:
             raise RingError()
         raise MoveError("not_bonded",
-                        f"原子 {a + 1} と原子 {b + 1} は結合していませんが，同じ分子の中でつながっています．"
-                        "この 2 つの原子の間を，ほかの部分を変えずに動かすことはできません．"
-                        "結合している原子か，別々の分子（二量体など）の原子を選んでください．")
+                        tr(f"原子 {a + 1} と原子 {b + 1} は結合していませんが，同じ分子の中でつながっています．"
+                           "この 2 つの原子の間を，ほかの部分を変えずに動かすことはできません．"
+                           "結合している原子か，別々の分子（二量体など）の原子を選んでください．",
+                           f"Atoms {a + 1} and {b + 1} are not bonded to each other, but they belong to the same molecule. "
+                           "The distance between them cannot be changed without changing other parts. "
+                           "Choose two bonded atoms, or atoms of two separate molecules (for example of a dimer)."))
     return sorted(comp)
 
 
@@ -144,20 +152,25 @@ def wrap_dihedral(phi):
 
 
 def check_atoms(natoms, type_, atoms):
-    """Validated list of ints; MoveError with a Japanese message otherwise."""
+    """Validated list of ints; MoveError otherwise."""
     if type_ not in TYPES:
-        raise MoveError("bad_coordinate", "座標の種類は 結合長（bond），結合角（angle），二面角（dihedral）のどれかにしてください．")
+        raise MoveError("bad_coordinate", tr("座標の種類は 結合長（bond），結合角（angle），二面角（dihedral）のどれかにしてください．",
+                                             "The kind of coordinate must be bond length (bond), bond angle (angle) or "
+                                             "dihedral angle (dihedral)."))
     try:
         atoms = [int(a) for a in atoms]
-    except (TypeError, ValueError):
-        raise MoveError("bad_coordinate", "原子の番号は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise MoveError("bad_coordinate", tr("原子の番号は整数で指定してください．", "The atom numbers must be integers."))
     need = N_ATOMS[type_]
     if len(atoms) != need:
-        raise MoveError("bad_coordinate", f"{NAMES_JA[type_]}には原子を {need} 個選んでください．")
+        raise MoveError("bad_coordinate", tr(f"{NAMES[type_]}には原子を {need} 個選んでください．",
+                                             f"Choose {need} atoms for a {NAMES[type_]}."))
     if any(not 0 <= a < natoms for a in atoms):
-        raise MoveError("bad_coordinate", f"原子の番号が範囲外です（1 から {natoms} まで）．")
+        raise MoveError("bad_coordinate", tr(f"原子の番号が範囲外です（1 から {natoms} まで）．",
+                                             f"An atom number is out of range (1 to {natoms})."))
     if len(set(atoms)) != len(atoms):
-        raise MoveError("bad_coordinate", "同じ原子を 2 回選んでいます．別々の原子を選んでください．")
+        raise MoveError("bad_coordinate", tr("同じ原子を 2 回選んでいます．別々の原子を選んでください．",
+                                             "The same atom is chosen twice. Choose different atoms."))
     return atoms
 
 
@@ -192,13 +205,13 @@ def set_bond(symbols, coords, i, j, r, adj=None):
     X = np.array(coords, float)
     r = float(r)
     if not np.isfinite(r) or r <= 0.05:
-        raise MoveError("bad_value", "結合長は 0.05 Å より大きい値にしてください．")
+        raise MoveError("bad_value", tr("結合長は 0.05 Å より大きい値にしてください．", "The bond length must be larger than 0.05 Å."))
     adj = adj if adj is not None else connectivity(symbols, X)
     sj, si = _sides(adj, i, j)
     u = X[j] - X[i]
     d = np.linalg.norm(u)
     if d < 1e-8:
-        raise MoveError("bad_geometry", "2 つの原子が同じ位置にあります．")
+        raise MoveError("bad_geometry", tr("2 つの原子が同じ位置にあります．", "Two atoms are at the same position."))
     u = u / d
     mv, sgn = _pick([(sj, +1), (si, -1)])
     X[mv] += sgn * (r - d) * u
@@ -211,7 +224,8 @@ def set_angle(symbols, coords, i, j, k, theta, adj=None):
     X = np.array(coords, float)
     theta = float(theta)
     if not np.isfinite(theta) or not 0.0 < theta <= 180.0:
-        raise MoveError("bad_value", "結合角は 0° より大きく 180° 以下にしてください．")
+        raise MoveError("bad_value", tr("結合角は 0° より大きく 180° 以下にしてください．",
+                                        "The bond angle must be larger than 0° and not larger than 180°."))
     adj = adj if adj is not None else connectivity(symbols, X)
     opts = []
     try:
@@ -228,12 +242,14 @@ def set_angle(symbols, coords, i, j, k, theta, adj=None):
         if not opts:
             raise e
     if not opts:
-        raise RingError("この角の 2 本の結合は環でつながっているので，片側だけを回すことができません．"
-                        "環の外の角を選んでください．")
+        raise RingError(tr("この角の 2 本の結合は環でつながっているので，片側だけを回すことができません．"
+                           "環の外の角を選んでください．",
+                           "The two bonds of this angle are connected by a ring, so it is not possible to rotate only one side. "
+                           "Choose an angle outside the ring."))
     mv, sgn = _pick(opts)
     a, b = X[i] - X[j], X[k] - X[j]
     if np.linalg.norm(a) < 1e-8 or np.linalg.norm(b) < 1e-8:
-        raise MoveError("bad_geometry", "原子が同じ位置にあります．")
+        raise MoveError("bad_geometry", tr("原子が同じ位置にあります．", "Atoms are at the same position."))
     cur = np.radians(_angle(X, i, j, k))
     n = np.cross(a, b)
     if np.linalg.norm(n) < 1e-6 * np.linalg.norm(a) * np.linalg.norm(b):
@@ -252,9 +268,11 @@ def set_dihedral(symbols, coords, i, j, k, l, phi, adj=None):
     X = np.array(coords, float)
     phi = float(phi)
     if not np.isfinite(phi):
-        raise MoveError("bad_value", "二面角は数値で指定してください．")
+        raise MoveError("bad_value", tr("二面角は数値で指定してください．", "The dihedral angle must be a number."))
     if _angle(X, i, j, k) > 179.0 or _angle(X, j, k, l) > 179.0 or _angle(X, i, j, k) < 1.0 or _angle(X, j, k, l) < 1.0:
-        raise MoveError("linear_dihedral", "3 つの原子が一直線に並んでいるので，この二面角は決まりません．別の原子を選んでください．")
+        raise MoveError("linear_dihedral", tr("3 つの原子が一直線に並んでいるので，この二面角は決まりません．別の原子を選んでください．",
+                                              "Three of the atoms lie on a straight line, so this dihedral angle is not "
+                                              "defined. Choose other atoms."))
     adj = adj if adj is not None else connectivity(symbols, X)
     sk, sj = _sides(adj, j, k)          # RingError if the j-k bond is in a ring
     opts = []
@@ -263,7 +281,9 @@ def set_dihedral(symbols, coords, i, j, k, l, phi, adj=None):
     if l not in sj and i in sj:
         opts.append((sj, -1, j))
     if not opts:
-        raise RingError("この二面角の原子は中央の結合の両側でつながっているので，片側だけを回すことができません．")
+        raise RingError(tr("この二面角の原子は中央の結合の両側でつながっているので，片側だけを回すことができません．",
+                           "The two sides of the central bond of this dihedral angle are connected to each other, so it "
+                           "is not possible to rotate only one side."))
     mv, sgn, pivot = min(opts, key=lambda o: len(o[0]))
     axis = X[k] - X[j]
     cur = np.radians(_dihedral(X, i, j, k, l))

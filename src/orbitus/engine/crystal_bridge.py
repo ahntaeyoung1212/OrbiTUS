@@ -19,6 +19,8 @@ import time
 
 import numpy as np
 
+from ..i18n import tr
+
 HARTREE_TO_EV = 27.211386245988
 SIZES = (6, 10, 14, 18, 22)
 DEFAULT_SIZES = (6, 10, 14)
@@ -71,7 +73,7 @@ def ring_geometry(spacings, N):
     d = np.asarray(spacings, float)
     total = N * len(d)
     if total < 3:
-        raise BridgeError("bad_size", "環が小さすぎます．")
+        raise BridgeError("bad_size", tr("環が小さすぎます．", "The ring is too small."))
 
     def turn(R):
         return N * float(np.sum(2.0 * np.arcsin(np.minimum(1.0, d / (2.0 * R)))))
@@ -99,7 +101,8 @@ def rotation_perm(ao_slices, nat, N):
         jat = ((c + 1) % N) * nat + s
         b0, b1 = ao_slices[jat]
         if b1 - b0 != a1 - a0:
-            raise BridgeError("bad_basis", "環の原子の基底関数の数がそろっていません．")
+            raise BridgeError("bad_basis", tr("環の原子の基底関数の数がそろっていません．",
+                                             "The atoms of the ring do not all have the same number of basis functions."))
         perm[a0:a1] = np.arange(b0, b1)
     return perm
 
@@ -189,7 +192,8 @@ def _ring_molecule(rc, chain, N):
                 pseudo=rc.get("pseudo_map") or rc["pseudo"], unit="Angstrom", verbose=0, charge=0, spin=None)
     mol.max_memory = cell_max_memory_mb()          # the limit of this worker (safe mode), as in calc.build_mol
     if mol.nelectron % 2:
-        raise BridgeError("odd_electrons", f"{N} 個の単位胞の環は電子の数が奇数になります．N を変えてください．")
+        raise BridgeError("odd_electrons", tr(f"{N} 個の単位胞の環は電子の数が奇数になります．N を変えてください．",
+                                               f"A ring of {N} unit cells has an odd number of electrons. Choose another N."))
     mol.spin = 0
     mol.build()
     mf = dft.RKS(mol)
@@ -215,7 +219,7 @@ def run_bridge(payload, emit):
     a = float(chain["a"])
     from .crystal_calc import use_k_batch
     use_k_batch(payload.get("k_batch"), emit)
-    emit("stage", text="鎖（結晶）のバンドを細かい k で計算しています…")
+    emit("stage", text=tr("鎖（結晶）のバンドを細かい k で計算しています…", "Calculating the band of the chain (crystal) at many k points…"))
     cell, mf, dm = mean_field_from_store(rc, A["kpts_abs"], A["dm"])
     fd = np.linspace(-0.5, 0.5, 121)
     fj = sorted({round(((j / N + 0.5) % 1.0) - 0.5, 12) for N in sizes for j in range(N)})
@@ -237,7 +241,8 @@ def run_bridge(payload, emit):
     rings = []
     for n_i, N in enumerate(sizes):
         t1 = time.perf_counter()
-        emit("stage", text=f"{N} 個の単位胞からなる環（{chain['symbols'][0]}{N * nat}）を分子として計算しています…")
+        emit("stage", text=tr(f"{N} 個の単位胞からなる環（{chain['symbols'][0]}{N * nat}）を分子として計算しています…",
+                              f"Calculating the ring of {N} unit cells ({chain['symbols'][0]}{N * nat}) as a molecule…"))
         mol, mfm, xyz, R = _ring_molecule(rc, chain, N)
         perm = rotation_perm([tuple(x[2:4]) for x in mol.aoslice_by_atom()], nat, N)
         S = mol.intor("int1e_ovlp")
@@ -284,7 +289,9 @@ def run_bridge(payload, emit):
         "bottom_ev": bottom, "gap_zone_edge_ev": gap_edge,
         "rings": rings, "sizes": sizes,
         "basis": rc["basis"], "pseudo": rc["pseudo"], "xc": rc["xc"],
-        "shift_rule": "環の一番低い準位が，鎖のバンドの一番下（k = 0）に重なるように，環の準位全体を同じ量だけずらしました．",
+        "shift_rule": tr("環の一番低い準位が，鎖のバンドの一番下（k = 0）に重なるように，環の準位全体を同じ量だけずらしました．",
+                         "All levels of a ring were shifted by the same amount, so that its lowest level coincides with the bottom of "
+                         "the band of the chain (k = 0)."),
         "timing_s": round(time.perf_counter() - t0, 2),
     }
     return {"cbridge": res, "arrays": {}}

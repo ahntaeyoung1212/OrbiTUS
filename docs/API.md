@@ -84,6 +84,9 @@ same commit as the code.
   group is recognised but there is no table; no labels), `"c1"`.
   `schoenflies` is `"Cinfv"` / `"Dinfh"` for linear molecules and `"Kh"` for an
   atom; `label_html` is `C<sub>∞v</sub>`, `D<sub>∞h</sub>`, `K<sub>h</sub>`.
+- `point_group.tolerance` is the tolerance (Å) really used. It is smaller than the one requested when the symmetry
+  operations found with that do not form a group, or their number does not fit the group (0.3.0): it is then halved, not below 0.001 Å, until the detection
+  gives a group (C1 when none does), and `point_group.note` says so. A symmetrized structure is averaged over that group only.
 - `angles` lists the angles j–i–k… precisely: `i` and `k` are bonded to the
   centre `j`. (In the example above the centre is atom 0, so the entry is
   `{"i": 1, "j": 0, "k": 2}`.)
@@ -250,7 +253,8 @@ be read. 409 (`code: "busy"`) while a job is running (cancel it first).
 ### `GET /api/state`
 
 ```json
-{"structure": null, "results": {"scf": null, "optimize": null, "vibration": null, "modiagram": null, "scans": [],
+{"structure": null, "load_options": {"symmetrize": true, "tolerance": 0.1},
+                    "results": {"scf": null, "optimize": null, "vibration": null, "modiagram": null, "scans": [],
                                 "raman": null, "excited": null, "ts": null, "irc": null, "casscf": null,
                                 "orbpath": null, "fragdiagram": null, "cscf": null, "cbands": null, "cdos": null,
                                 "cbridge": null},
@@ -262,7 +266,9 @@ registration order; the 0.3.0 keys are listed in section 10.0a.
 
 `job` is `{"id": "j3", "kind": "optimize", "status": "running"}` when a job
 exists that is running or was the last one. Used to restore the page after a
-reload.
+reload. `load_options` holds what was asked for with the last load, not the tolerance really used
+(`structure.point_group.tolerance`); the page sets the "Symmetrize" box and the tolerance of the next load from it
+(for a crystal it is not the user's choice, and the box stays on).
 
 ### `POST /api/estimate`
 
@@ -706,7 +712,8 @@ inside it (`<folder>/<name>/`). `meta.workspace` is always the folder in use.
 
 UTF-8 JSON, `{"version": 1, "workspace": "/Users/…/結果"}` (`ensure_ascii=False`),
 written atomically (temporary file `.settings-*.tmp` in the same folder, then
-`os.replace`). A missing or unreadable file means "no settings".
+`os.replace`). A missing or unreadable file means "no settings". 0.3.0 adds the
+key `language` (10.14).
 
 | | location |
 |---|---|
@@ -737,7 +744,7 @@ written atomically (temporary file `.settings-*.tmp` in the same folder, then
 - `can_pick`: a native folder dialog is available (the page runs in the
   pywebview window); false with `--no-window` and `--browser`.
 - `warning`: the Japanese start-up message when the saved folder could not be
-  used, e.g. `保存先 /Volumes/USB/結果 が使えないため，既定の /Users/…/OrbiTUS に保存します．フォルダ /Volumes/USB/結果 を作れません（…）．`;
+  used (in the current language, 10.14), e.g. `保存先 /Volumes/USB/結果 が使えないため，既定の /Users/…/OrbiTUS に保存します．フォルダ /Volumes/USB/結果 を作れません（…）．`;
   null otherwise (and after a successful change).
 
 ### 7.4 `POST /api/settings/workspace`
@@ -1330,8 +1337,8 @@ sections):
   recounts the operations (`group_order`, `_all_operations`, `group_name`, `_repair_group`) and uses
   the group whose name and order agree; the structure's notes then start with a Japanese sentence such
   as 「自動判定の点群 Th は見つかった対称操作の数と合わないため，対称操作を数え直して点群 S6 としました．」
-  (shown in the 構造 tab). If no consistent group is found the name is kept, with a note, and no labels
-  are given. Every structure whose name fits its operation count takes the 0.2.3 path unchanged. Among
+  (shown in the 構造 tab). If no consistent group is found the search is repeated with half the
+  tolerance (`point_group.tolerance`, section 2). Every structure whose name fits its operation count takes the 0.2.3 path unchanged. Among
   the 157 samples this concerns [Co(NH3)6]3+ (now S6, irreps Ag Eg Au Eu) and [Fe(H2O)6]2+ (Th of
   order 24, irreps Ag Au Eg Eu Tg Tu); both were added in 0.3.0.
 - **`modiagram_symmetry`** (400, `POST /api/jobs` kind `modiagram`, refused at validation before any
@@ -1351,7 +1358,7 @@ not edited. `features/core.js` registers what 0.2.3 had (six tabs, ①–⑤, fi
 job kinds, result keys `scf optimize vibration modiagram scans`, the 15
 self-test steps in `features/core-selftest.js`).
 
-- `registerStrings({key: text})` merges into `S`; `registerCss('css/x.css')`
+- `registerStrings({ja: {key: text}, en: {key: text}})` merges the page's language into `S` (10.14); `registerCss('css/x.css')`
   adds a `<link>`. A duplicate key (string, tab, action, job, result, step) is
   logged (`console.error`) and ignored; the self-test reports it as an error.
 - `registerResult(key, initial, {settingsSource})` → `state.results[key]`:
@@ -3069,3 +3076,72 @@ Section 9 holds for every registered job kind; nothing is specific to the kinds 
   worker uses the plan that was announced.
 - **Self-test.** `$`, `$$`, `waitFor` and `sleep` of the harness run `store.flushNow()`. Step files read the DOM
   only through `$` / `$$`; a step that reads a layout figure itself calls the harness's `flushNow()` first.
+
+### 10.14 Interface language and edition (0.3.0)
+
+Japanese (`ja`) and English (`en`) are in every build. `src/orbitus/i18n.py` (Python) and
+`web/js/strings.js` (page) hold the mechanism. Calculations, numbers, codes, keys and file names do not
+depend on the language.
+
+**Which language.** The first valid one of: `--lang ja|en` → `$ORBITUS_LANG` → key `language` of the
+settings file (7.2) → the edition → `ja`. The edition is the packaged file `orbitus/edition.txt` (`en` in the
+English edition; absent in the standard edition and in the source tree: the build writes it into the
+bundle only). Both take any letter case (`EN`) and locale names (`en_US.UTF-8`). An unknown `--lang` stops the start
+with the list of choices; an unknown `$ORBITUS_LANG` is skipped. `--lang` and `$ORBITUS_LANG` decide the start; they do not lock the choice in the dialog.
+
+**HTTP.**
+
+- `GET /api/settings` has four more fields: `language`, `language_source` (`"option"`, `"environment"`,
+  `"settings"`, `"edition"`), `edition_language`, `languages` (`["ja", "en"]`). `GET /api/meta` has `language` and
+  `edition_language`; its texts are in the current language.
+- `POST /api/settings/language {"language": "en"}` saves the key, switches the server at once and answers like
+  `GET /api/settings`. Allowed while a job runs. Errors: 400 `bad_language`; 500 `settings_not_saved` (nothing
+  changes).
+- `index.html` is served with `<html lang="…">` and `<meta name="orbitus-lang" content="…">` (`__ORBITUS_LANG__` in the
+  file). CSS for one language only: `html[lang="en"] …`.
+- 「設定」 → 「言語 / Language」 (`.lang-field button[data-lang]`) posts the choice and loads the page again. The
+  structure and the results stay (they live in the server). `web/js/handover.js` carries the calculation settings, the
+  symmetry options and the tab over this one reload (`sessionStorage`, used once and removed before it is read, within 60 s, only for the same structure
+  revision; a running calculation keeps its own settings). The log lines of the page are not kept.
+
+**Python.** `from .i18n import Text, localize, plural, tr` (`from ..i18n …` in `engine/` and `features/`).
+
+- `tr("日本語", "English")` where the text is used, never at import time. f-strings are fine; both are evaluated.
+- Module-level tables and constants hold `Text("日本語", "English")`. `str(x)`, an f-string and the JSON answers of the
+  server give the current language; `localize(obj)` returns a copy of a dict / list / tuple with plain strings. A
+  `Text` equals its current string, but is not a `str`: no `+`, no `join`, no dictionary key.
+- `plural(n, "atom", "atoms")`. Texts are not cached across a change of the language. Codes are compared, never texts.
+- The language belongs to the process. The server sets it in `App.__init__`; a job keeps the language of its start
+  (`Job.language`), `JobManager._spawn` sends it as `options["language"]`, and `_worker_main` sets it before anything else (also for a safe-mode retry, also in the frozen
+  app). Without a server (tests, scripts) it is `ja` until `i18n.set_language`.
+- What a calculation writes into its result stays in the language of that calculation (`tr` there). Notes of a structure
+  (`warnings`) are `Text` and follow the page.
+- Tracebacks in `detail` and in the app log come from `jobs.traceback_text`: file, line number and function, without the
+  quoted source line (it would show both languages; the packaged app has no source lines anyway).
+- `sysinfo.decode_exit_code` answers carry the explanation as `ja` and `en`: clauses without a final full stop (`jobs.py` adds it).
+
+**Page.** `import { S, t, L, LANG } from './strings.js';` (no imports of its own). `LANG` is fixed until the page is loaded
+again, so module-level constants may use `S` and `L`.
+
+- `registerStrings({ ja: {…}, en: {…} })`: the same keys in both; a key missing in one is a registration problem (10.2).
+  A plain `{key: text}` counts as Japanese only and fails the guard.
+- `L('日本語', 'English')`: a literal outside a dictionary (template literals too). A pair in a table:
+  `{ ja: '…', en: '…' }`, read as `x[LANG]`. `COMMA`: the separator between parts of one line (`，` or `, `).
+- `{n|atom|atoms}` in a string of `t()`: the second word unless `n` is exactly 1.
+- Under node, `globalThis.ORBITUS_LANG = 'en'` before the first import selects English.
+
+**Guards** (`tests/test_i18n_guards.py`, scanner `tests/_i18n_scan.py`; no calculation, no node). Dictionaries: same keys, same
+list lengths, same `{placeholders}`, no empty English text for a Japanese one. `.py` (AST, without docstrings) and `web/js/**/*.js` (strings, templates and regular
+expressions, without comments): no Japanese character, 「」 or full-width form outside the Japanese half of `tr`, `Text`, `L`
+or a dictionary; none in an English half; no 「、」「。」 in a Japanese half; the variables of the Japanese half also appear in
+the English one. Japanese on purpose: a comment `i18n-ok: reason` on the literal's line.
+`.venv/bin/python tests/_i18n_scan.py [part of a path]` lists the findings.
+
+**Self-test.** `--self-test DIR --lang en` runs the same 32 steps; `report.json` has `language`. With `en` a step also fails when
+Japanese is visible at its end or after any `sleep` / `waitFor` in it: text, SVG text, tooltips, placeholders, field values
+and options of visible elements, a diagram in an iframe, and new log lines. The findings are in `steps[].japanese`
+(`[{text, where}]`), and `steps[].run_ok` is what the step itself said. On purpose: elements inside `[data-ja-ok]`, strings
+given to `T.allowJapanese(text)`, and the folder names in the paths of the settings.
+Steps find texts by key: `T.str(key, vars)`, `T.textIs(el, key, vars)`, `T.byText(selector, key, vars, root)`,
+`T.waitText(selector, key, vars, ms)`. A placeholder left out of `vars` matches anything. `T.LANG` and `T.japaneseIn(text)`
+are there too; for a text made with `L` or in Python use a `data-*` attribute or the store.

@@ -32,6 +32,8 @@ import time
 
 import numpy as np
 
+from ..i18n import tr
+
 BOHR_A = 0.529177210903
 # N_A e^2 / (12 eps0 c^2 amu) in km/mol per (e^2/amu), CODATA 2018 (scipy.constants; checked by a test)
 IR_KM_PER_MOL = 974.8801098122944
@@ -230,7 +232,7 @@ def apt_finite_field(symbols, coords, settings, F=IR_FIELD, emit=_noop, grid_lev
             Fv[a] = s * F
             gs.append(scf_grad_in_field(mk, Fv, dm0=dm0, grid_level=grid)[1])
             k += 1
-            emit("progress", fraction=0.85 + 0.1 * k / 6, text=f"IR 強度（電場 {k}/6）")
+            emit("progress", fraction=0.85 + 0.1 * k / 6, text=tr(f"IR 強度（電場 {k}/6）", f"IR intensities (field {k}/6)"))
         apt[a] = -(gs[0] - gs[1]) / (2 * F)
     return apt
 
@@ -247,7 +249,7 @@ def raman_finite_field(symbols, coords, settings, F=RAMAN_FIELD, emit=_noop):
         out = scf_grad_in_field(mk, Fv, dm0=dm0, grid_level=grid)
         done[0] += 1
         emit("progress", fraction=0.02 + 0.96 * done[0] / total,
-             text=f"電場をかけた SCF と勾配 {done[0]}/{total}")
+             text=tr(f"電場をかけた SCF と勾配 {done[0]}/{total}", f"SCF and gradient in an electric field {done[0]}/{total}"))
         emit("log", text=f"field {np.round(Fv, 5).tolist()}: E = {out[0]:.12f} Ha")
         return out
 
@@ -343,10 +345,13 @@ def selection_block(vib, sym, schoenflies=None):
         fi = symmetry.function_irreps(sym or {})
     except Exception as exc:  # noqa: BLE001
         fi = None
-        out["note"] = f"選択律を求められませんでした（{type(exc).__name__}）．"
+        out["note"] = tr(f"選択律を求められませんでした（{type(exc).__name__}）．",
+                         f"The selection rules could not be determined ({type(exc).__name__}).")
     if fi is None:
         if not out["note"]:
-            out["note"] = "この点群では対称操作を指標表と対応づけられないため，選択律は示せません．"
+            out["note"] = tr("この点群では対称操作を指標表と対応づけられないため，選択律は示せません．",
+                             "The selection rules cannot be shown, because the symmetry operations of this point group "
+                             "could not be matched to a character table.")
         return out
     centro = _has_inversion(sym)
     out["centrosymmetric"] = centro
@@ -384,22 +389,27 @@ def ir_block(mf, mol, mo1_store, norm_modes, settings, symbols, coords, emit=_no
         emit("log", text=f"IR: analytic APT failed ({reason}); finite-field fallback")
         apt = None
     if apt is None:
-        emit("stage", text="IR 強度を電場をかけた計算で求めています（6 回）…")
+        emit("stage", text=tr("IR 強度を電場をかけた計算で求めています（6 回）…",
+                              "Calculating the IR intensities in an electric field (6 runs)…"))
         try:
             apt = apt_finite_field(symbols, coords, settings, emit=emit)
             method = "finite_field"
         except Exception as exc:  # noqa: BLE001
             emit("log", text=f"IR: finite-field APT failed: {type(exc).__name__}: {exc}")
             return None, {"method": "none", "method_label": "",
-                          "note": "IR 強度を計算できませんでした．振動数と既約表現は使えます．",
+                          "note": tr("IR 強度を計算できませんでした．振動数と既約表現は使えます．",
+                                     "The IR intensities could not be calculated. The frequencies and the irreducible "
+                                     "representations can still be used."),
                           "detail": f"{reason}; {type(exc).__name__}: {exc}"}
     asr = sum_rule_error(apt, mol.charge)
-    label = {"analytic": "解析的（ヘシアンの CPHF 解から）",
-             "finite_field": "有限電場（電場をかけた SCF 6 回）"}[method]
+    label = {"analytic": tr("解析的（ヘシアンの CPHF 解から）", "analytic (from the CPHF solution of the Hessian)"),
+             "finite_field": tr("有限電場（電場をかけた SCF 6 回）", "finite field (6 SCF runs in an electric field)")}[method]
     info = {"method": method, "method_label": label, "unit": "km/mol",
             "sum_rule_error_au": asr, "timing_s": round(time.perf_counter() - t0, 3), "note": ""}
     if method == "finite_field":
-        info["note"] = "解析的な方法が使えなかったため，有限電場で IR 強度を求めました．"
+        info["note"] = tr("解析的な方法が使えなかったため，有限電場で IR 強度を求めました．",
+                          "The analytic method could not be used, so the IR intensities were calculated with a finite "
+                          "electric field.")
         info["detail"] = reason
     emit("log", text=f"IR intensities: {method}, sum rule {asr:.1e}, {info['timing_s']:.2f} s")
     return apt, info
@@ -409,17 +419,20 @@ LOW_FREQ_CM = 100.0
 
 
 def low_freq_note(freqs, settings):
-    """Japanese note when DFT is used and real modes below LOW_FREQ_CM exist (they are sensitive to
+    """Note when DFT is used and real modes below LOW_FREQ_CM exist (they are sensitive to
     the integration grid of the exchange-correlation term), else None."""
     if settings.get("theory") != "dft":
         return None
     low = [float(f) for f in freqs if 0 < float(f) < LOW_FREQ_CM]
     if not low:
         return None
-    lst = "，".join(f"{f:.0f}" for f in sorted(low)[:4]) + ("，…" if len(low) > 4 else "")
-    return (f"{LOW_FREQ_CM:.0f} cm⁻¹ より低い振動数（{lst} cm⁻¹）があります．DFT の低い振動数は，交換相関エネルギーの"
-            "数値積分に使う格子に敏感です（例: Ar₂ の伸縮振動は粗い格子で 49 cm⁻¹，十分細かい格子で 64 cm⁻¹）．"
-            "10 cm⁻¹ 程度の誤差はありうるものとして見てください．")
+    lst = tr("，", ", ").join(f"{f:.0f}" for f in sorted(low)[:4]) + (tr("，…", ", …") if len(low) > 4 else "")
+    return tr(f"{LOW_FREQ_CM:.0f} cm⁻¹ より低い振動数（{lst} cm⁻¹）があります．DFT の低い振動数は，交換相関エネルギーの"
+              "数値積分に使う格子に敏感です（例: Ar₂ の伸縮振動は粗い格子で 49 cm⁻¹，十分細かい格子で 64 cm⁻¹）．"
+              "10 cm⁻¹ 程度の誤差はありうるものとして見てください．",
+              f"There are frequencies below {LOW_FREQ_CM:.0f} cm⁻¹ ({lst} cm⁻¹). Low DFT frequencies are sensitive to the grid "
+              "used for the numerical integration of the exchange-correlation energy (e.g. the stretching vibration of Ar₂ is "
+              "49 cm⁻¹ with a coarse grid and 64 cm⁻¹ with a sufficiently fine grid). Expect errors of about 10 cm⁻¹.")
 
 
 def augment_vibration(vib, *, mf, mol, mo1_store, norm_modes, freqs, settings, sym, symbols, coords, emit=_noop):

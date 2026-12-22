@@ -85,7 +85,7 @@ export const P_RANGE = [1e-6, 1e4];
 /** Parse the T (K) and P (atm) fields: {T, P, errT, errP} (T / P null when invalid). */
 export function parseThermoInputs(tText, pText) {
   const num = (s) => {
-    const t = String(s === undefined || s === null ? '' : s).trim().replace(/，/g, '.');
+    const t = String(s === undefined || s === null ? '' : s).trim().replace(/，/g, '.'); // i18n-ok: a full-width comma typed by the user
     if (t === '') return NaN;
     return Number(t);
   };

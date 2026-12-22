@@ -1,7 +1,7 @@
 // Self-test steps of stage SC (orders 400–): a rigid angle scan of water with 「この構造を使う」,
 // and a transition-state search, then the IRC, of HCN ⇌ HNC (HF/STO-3G).
 import { state } from '../store.js';
-import { loadStructure } from '../actions.js';
+import { loadStructure, shownTolerance } from '../actions.js';
 import { registerSelfTest } from '../registry.js';
 
 const HCN_GUESS = '3\nHCN TS guess\nC 0 0 0\nN 0 0 1.18\nH 1.05 0 0.45\n';
@@ -24,7 +24,7 @@ registerSelfTest({
     angleBtn.click();
     await sleep(100);
     const val = $('.coordpicker .cp-value', dlg).textContent;
-    check(/結合角/.test(val), 'picker value: ' + val);
+    check(angleBtn.classList.contains('on') && /°/.test(val), 'picker value: ' + val);
     const inp = $$('input[type="number"]', dlg);
     [['90', 0], ['150', 1], ['3', 2]].forEach((x) => { inp[x[1]].value = x[0]; inp[x[1]].dispatchEvent(new Event('input')); });
     await sleep(150);
@@ -44,7 +44,7 @@ registerSelfTest({
     const rev = state.structure.revision;
     dots[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitFor(() => state.preview, 3000, 'preview of the scan point');
-    const use = await waitFor(() => $$('#page-scan .scan-showing button').find((x) => /この構造を使う/.test(x.textContent)), 3000, 'use button');
+    const use = await waitFor(() => $('#page-scan .scan-showing button[data-use="scan-point"]'), 3000, 'use button');
     use.click();
     await waitFor(() => state.structure.revision !== rev, 8000, 'geometry use');
     const W = state.structure.atoms;
@@ -74,7 +74,9 @@ registerSelfTest({
     check(Math.abs(ts.imag_cm + 1249) < 40, 'imaginary frequency ' + ts.imag_cm);
     tabButton('reaction').click();
     await sleep(250);
-    check(/遷移状態/.test($('#page-reaction .rx-ts').textContent), 'TS card text');
+    // the TS is analysed with a tighter tolerance: the field shows it, the user's value is kept for the next structure
+    check(shownTolerance(state) === 0.01 && state.tolerance === 0.1, `tolerance ${shownTolerance(state)} / ${state.tolerance}`);
+    check($('#page-reaction .rx-ts .rx-verdict.ts') && T.textIs($('#page-reaction .rx-ts'), 'actTs'), 'TS card text');
     return `TS ${Math.abs(ts.imag_cm).toFixed(0)}i cm-1 (${ts.n_gradients} gradients), point group ${ts.point_group}`;
   },
 });
@@ -95,6 +97,8 @@ registerSelfTest({
     await sleep(300);
     const marks = $$('#page-reaction .irc-box svg circle').length;
     check(marks >= irc.points.length, `${marks} markers for ${irc.points.length} frames`);
+    await loadStructure({ example: 'H2O' });
+    check(state.structure.point_group.tolerance === 0.1, 'tolerance of the next molecule ' + state.structure.point_group.tolerance);
     return `IRC ${irc.points.length} frames, ` +
       `barriers ${b[0].toFixed(1)} / ${b[1].toFixed(1)} kJ/mol (${((Date.now() - t0) / 1000).toFixed(1)} s)`;
   },

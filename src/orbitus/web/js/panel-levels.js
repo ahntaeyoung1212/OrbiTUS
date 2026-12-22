@@ -1,5 +1,5 @@
 // Tab 「エネルギー準位」: summary, level diagram, orbital table.
-import { S } from './strings.js';
+import { S, L, COMMA } from './strings.js';
 import { h, esc, fmt, labelHtml, multName } from './format.js';
 import { state, on, staleReason } from './store.js';
 import { selectOrbital } from './actions.js';
@@ -96,7 +96,7 @@ function render(st) {
   const open = (scf.settings && scf.settings.spin) || scf.channels.length > 1;
   if (open) {
     const m = Math.round(scf.multiplicity || (scf.settings.spin + 1));
-    rows.push([`${S.s2}，${S.multShort}`, `<span class="num">${esc(fmt(scf.s2, 4))}</span>，<span class="num">${esc(fmt(scf.multiplicity, 3))}</span> <span class="sub">(${esc(multName(m))})</span>`]);
+    rows.push([`${S.s2}${COMMA}${S.multShort}`, `<span class="num">${esc(fmt(scf.s2, 4))}</span>${COMMA}<span class="num">${esc(fmt(scf.multiplicity, 3))}</span> <span class="sub">(${esc(multName(m))})</span>`]);
   }
   if (scf.gap_ev !== null && scf.gap_ev !== undefined) {
     rows.push([S.gap, `<span class="num"><b>${esc(fmt(scf.gap_ev, 4))} eV</b></span>`]);
@@ -127,7 +127,7 @@ function renderTable(st) {
   if (tableFor !== scf) {
     tableFor = scf;
     const multi = scf.channels.length > 1;
-    el.thead.innerHTML = `<tr>${multi ? '<th class="l">スピン</th>' : ''}<th>${esc(S.colIndex)}</th><th class="l">${esc(S.colLabel)}</th><th>${esc(S.colEnergyHa)}</th><th>${esc(S.colEnergyEv)}</th><th>${esc(S.colOcc)}</th></tr>`;
+    el.thead.innerHTML = `<tr>${multi ? `<th class="l">${L('スピン', 'Spin')}</th>` : ''}<th>${esc(S.colIndex)}</th><th class="l">${esc(S.colLabel)}</th><th>${esc(S.colEnergyHa)}</th><th>${esc(S.colEnergyEv)}</th><th>${esc(S.colOcc)}</th></tr>`;
     let html = '';
     for (const ch of scf.channels) {
       const orbs = scf.orbitals[ch] || [];

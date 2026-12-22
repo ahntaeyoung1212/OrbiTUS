@@ -90,6 +90,14 @@
 .lf-table tr.lf-partner td { color: var(--muted, #666); font-style: italic; }
 .lf-bad { color: var(--danger, #b42318); }
 .lf-exc-row { margin-top: 4px; }
-.lf-exc { font-size: 12px; }
+.btn.lf-exc { max-width: 100%; height: auto; min-height: 28px; padding: 4px 10px; font-size: 12.5px; line-height: 1.35; text-align: left; white-space: normal; }
 .lf-ssvg .lf-partner-bar { stroke: var(--muted); stroke-dasharray: 4 3; }
 .lf-ssvg .lf-partner-lab { fill: var(--muted); font-style: italic; }
+
+/* English: longer texts in the 390 px panel */
+html[lang="en"] .lf-summary { grid-template-columns: fit-content(112px) 1fr; }
+html[lang="en"] .lf-summary .v > .sub.num { white-space: normal; display: inline; }
+html[lang="en"] .lf-thr-box { margin-left: 0; }
+html[lang="en"] .lf-thr { width: 64px; }
+html[lang="en"] .lf-table th { white-space: normal; vertical-align: bottom; }
+html[lang="en"] .lf-ssvg .lf-partner-lab .lab-e { font-size: 10px; letter-spacing: -0.2px; }

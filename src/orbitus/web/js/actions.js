@@ -1,6 +1,6 @@
 // Application actions: everything that talks to the backend or changes shared state.
 import { api } from './api.js';
-import { S, t } from './strings.js';
+import { S, t, L, COMMA } from './strings.js';
 import { state, set, touch, jobRunning, mark } from './store.js';
 import { addLog, toast, showError, confirmDialog } from './ui.js';
 import { debounce } from './format.js';
@@ -35,7 +35,14 @@ export async function loadStructure(body, opts) {
     const s = await api.postStructure(req);
     mark('structure_answered');
     applyNewStructure(s, { resetSettings: !opts.keepSettings, keepResults: false });
-    addLog('info', `構造を読み込みました: ${s.name} (${s.formula}，点群 ${s.point_group ? s.point_group.schoenflies : '?'}，revision ${s.revision})`);
+    const pg = s.point_group ? s.point_group.schoenflies : '?';
+    addLog('info', L(`構造を読み込みました: ${s.name} (${s.formula}，点群 ${pg}，revision ${s.revision})`,
+      `Structure loaded: ${s.name} (${s.formula}, point group ${pg}, revision ${s.revision})`));
+    // a smaller tolerance than the one asked for was needed: the note says why (it stays in the Structure tab)
+    if (s.point_group && s.point_group.tolerance < req.tolerance && s.point_group.note) {
+      addLog('warn', s.point_group.note);
+      toast(s.point_group.note, { ms: 9000 });
+    }
     if (s.warnings && s.warnings.length) for (const w of s.warnings) { addLog('warn', w); toast(w); }
     return true;
   } catch (e) {
@@ -52,7 +59,7 @@ export function loadFile(file) {
   // crystals (stage SF): CIF, POSCAR / CONTCAR (any suffix) and *.vasp go to the crystal loader
   const crystalFile = /\.(cif|vasp|poscar)$/i.test(file.name) || /^(POSCAR|CONTCAR)/i.test(file.name);
   if (!crystalFile && !/\.(xyz|sdf|mol)$/i.test(file.name)) {
-    toast(S.unsupportedFile.replace('.mol)', '.mol / .cif / POSCAR・CONTCAR)'), { kind: 'error' }); // crystals: stage SF
+    toast(S.unsupportedFile, { kind: 'error' });
     return;
   }
   const r = new FileReader();
@@ -65,18 +72,35 @@ export function loadExample(id) {
   return loadStructure({ example: id });
 }
 
-/** Re-post the current structure with new symmetry options (keeps the settings). */
+/**
+ * Tolerance (Å) used for the point group of the structure on screen. ⑦ and "use this structure" analyse their
+ * result with a tighter one; `state.tolerance` stays what the user set and is what the next structure is loaded with.
+ */
+export function shownTolerance(st) {
+  const pg = st.structure && st.structure.point_group;
+  return pg && typeof pg.tolerance === 'number' ? pg.tolerance : st.tolerance;
+}
+
+/** After a reload: the symmetry options of the last load. Those of a crystal are not the choice of the user. */
+export function restoreLoadOptions(st, saved) {
+  const o = saved.load_options;
+  if (!o) return;
+  st.tolerance = o.tolerance;
+  const kind = saved.structure && saved.structure.kind;
+  if (!kind || kind === 'molecule') st.symmetrize = !!o.symmetrize;
+}
+
+/** Re-post the current structure with new symmetry options (keeps the settings). Resolves false when refused. */
 export function reapplySymmetry() {
   const s = state.structure;
-  if (!s) return;
-  if (s.kind && s.kind !== 'molecule' && !s.example) return; // a crystal has no molecular symmetry options
+  if (!s) return undefined;
+  if (s.kind && s.kind !== 'molecule' && !s.example) return undefined; // a crystal has no molecular symmetry options
   // a bundled example is loaded again by its id (keeps its formula and suggested spin)
   if (s.example) {
-    loadStructure({ example: s.example }, { keepSettings: true });
-    return;
+    return loadStructure({ example: s.example }, { keepSettings: true });
   }
   const atoms = s.input_atoms && s.input_atoms.length ? s.input_atoms : s.atoms;
-  loadStructure({ text: xyzFromAtoms(atoms, s.name), filename: `${s.name}.xyz` }, { keepSettings: true });
+  return loadStructure({ text: xyzFromAtoms(atoms, s.name), filename: `${s.name}.xyz` }, { keepSettings: true });
 }
 
 export function applyNewStructure(s, opts) {
@@ -96,9 +120,6 @@ export function applyNewStructure(s, opts) {
   if (opts.resetSettings && state.settings) {
     // bundled ions carry their charge (suggested_charge); files and other samples start neutral
     state.settings = Object.assign({}, state.settings, { charge: s.suggested_charge || 0, spin: s.suggested_spin || 0 });
-  }
-  if (s.point_group) {
-    if (typeof s.point_group.tolerance === 'number') state.tolerance = s.point_group.tolerance;
   }
   if (ctx.viewer) ctx.viewer.setStructure(s, { keepView: !!opts.keepView });
   mark('model_drawn');
@@ -629,7 +650,7 @@ export async function runJob(kind, options, opts) {
     const spec = jobSpec(kind);
     if (spec && spec.onStart) spec.onStart(state.job);
     if (spec && spec.tabOnStart) set('tab', spec.tabOnStart);
-    addLog('stage', `${S.kindNames[kind]} を開始しました (${r.job_id})`);
+    addLog('stage', L(`${S.kindNames[kind]} を開始しました (${r.job_id})`, `${S.kindNames[kind]}: started (${r.job_id})`));
     touch('job');
     schedulePoll(50);
   } catch (e) {
@@ -744,7 +765,7 @@ function handleEvent(j, ev) {
     }
     case 'geom_step':
       j.geomSteps.push(ev);
-      addLog('log', `step ${ev.step}: E = ${(ev.energy_ev !== undefined ? ev.energy_ev : ev.energy_ha * 27.211386245988).toFixed(6)} eV，grad_max = ${ev.grad_max}`, ev);
+      addLog('log', `step ${ev.step}: E = ${(ev.energy_ev !== undefined ? ev.energy_ev : ev.energy_ha * 27.211386245988).toFixed(6)} eV${COMMA}grad_max = ${ev.grad_max}`, ev);
       if (ctx.viewer && ev.coords) ctx.viewer.setCoords(ev.coords, { fast: true });
       break;
     case 'progress':

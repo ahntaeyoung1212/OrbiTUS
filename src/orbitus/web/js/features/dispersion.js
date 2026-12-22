@@ -10,16 +10,30 @@ import { state, on } from '../store.js';
 // self-test steps: ./dispersion-selftest.js, loaded by index.js after this module (guarded)
 
 registerStrings({
-  dispTitle: '分散力補正',
-  dispNone: 'なし',
-  dispD3: 'D3(BJ)',
-  dispHelp: '分散力（ロンドン力）は，電子の揺らぎから生じる弱い引力で，分子どうしの重なりや大きな分子の形を決めるのに効きます．'
-    + 'HF 法やふつうの汎関数（B3LYP など）はこの力をほとんど含まないので，D3(BJ) は原子間の距離から求めた補正エネルギーを全エネルギーに足して補います．',
-  dispWb97x: '注意: ωB97X で D3(BJ) を選ぶと，汎関数そのものが ωB97X-D3(BJ)（ωB97X-V から VV10 を除いたもの）に変わります．'
-    + 'このため，補正なしの ωB97X との全エネルギーの差（水で約 1 eV）は分散力補正エネルギーではありません．'
-    + '分散力補正エネルギーは下に表示される E<sub>disp</sub> です．全エネルギーは同じ設定の計算どうしで比べてください．',
-  dispLast: '直前の SCF の分散力補正: E<sub>disp</sub> = {ev} eV（{ha} Ha，{kj} kJ/mol）．全エネルギーにはこの値が含まれています．',
-  dispLastFunctional: '汎関数は {f} で計算しました．',
+  ja: {
+    dispTitle: '分散力補正',
+    dispNone: 'なし',
+    dispD3: 'D3(BJ)',
+    dispHelp: '分散力（ロンドン力）は，電子の揺らぎから生じる弱い引力で，分子どうしの重なりや大きな分子の形を決めるのに効きます．'
+      + 'HF 法やふつうの汎関数（B3LYP など）はこの力をほとんど含まないので，D3(BJ) は原子間の距離から求めた補正エネルギーを全エネルギーに足して補います．',
+    dispWb97x: '注意: ωB97X で D3(BJ) を選ぶと，汎関数そのものが ωB97X-D3(BJ)（ωB97X-V から VV10 を除いたもの）に変わります．'
+      + 'このため，補正なしの ωB97X との全エネルギーの差（水で約 1 eV）は分散力補正エネルギーではありません．'
+      + '分散力補正エネルギーは下に表示される E<sub>disp</sub> です．全エネルギーは同じ設定の計算どうしで比べてください．',
+    dispLast: '直前の SCF の分散力補正: E<sub>disp</sub> = {ev} eV（{ha} Ha，{kj} kJ/mol）．全エネルギーにはこの値が含まれています．',
+    dispLastFunctional: '汎関数は {f} で計算しました．',
+  },
+  en: {
+    dispTitle: 'Dispersion correction',
+    dispNone: 'None',
+    dispD3: 'D3(BJ)',
+    dispHelp: 'The dispersion force (London force) is a weak attraction that comes from fluctuations of the electrons. It matters for the stacking of molecules and for the shape of large molecules. '
+      + 'HF and ordinary functionals (such as B3LYP) contain almost none of it, so D3(BJ) adds a correction energy, calculated from the distances between the atoms, to the total energy.',
+    dispWb97x: 'Note: if you choose D3(BJ) with ωB97X, the functional itself changes to ωB97X-D3(BJ) (ωB97X-V without VV10). '
+      + 'The difference in total energy from ωB97X without the correction (about 1 eV for water) is therefore not the dispersion energy. '
+      + 'The dispersion energy is E<sub>disp</sub>, shown below. Compare total energies only between calculations with the same settings.',
+    dispLast: 'Dispersion correction of the last SCF: E<sub>disp</sub> = {ev} eV ({ha} Ha, {kj} kJ/mol). The total energy includes this value.',
+    dispLastFunctional: 'The functional used was {f}.',
+  },
 });
 registerCss('css/dispersion.css');
 

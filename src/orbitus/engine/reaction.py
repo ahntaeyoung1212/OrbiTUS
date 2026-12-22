@@ -24,13 +24,13 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 import tempfile
 import time
 
 import numpy as np
 
+from ..i18n import Text, localize, plural, tr
 from . import calc, geomove, options, xyzio
 
 HARTREE_TO_EV = calc.HARTREE_TO_EV
@@ -215,10 +215,14 @@ def harmonic(mol, hess):
 def _check_mean_field(settings, what):
     if options.is_correlated(settings):
         raise ReactionError("posthf_hessian",
-                            f"MP2 / CCSD / CCSD(T) では{what}はできません（このアプリでは HF と DFT だけ）．理論を HF か DFT にしてください．")
+                            tr(f"MP2 / CCSD / CCSD(T) では{what}はできません（このアプリでは HF と DFT だけ）．理論を HF か DFT にしてください．",
+                               f"{what} is not available with MP2, CCSD or CCSD(T) (in this app only with HF and DFT). "
+                               f"Set the theory to HF or DFT."))
     if options.resolve_method(settings) == "rohf":
         raise ReactionError("rohf_hessian",
-                            f"制限開殻 (ROHF / ROKS) では{what}（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．")
+                            tr(f"制限開殻 (ROHF / ROKS) では{what}（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．",
+                               f'{what} (it needs an analytic Hessian) is not available with a restricted open-shell '
+                               f'calculation (ROHF / ROKS). Set the method to "Automatic" or "Unrestricted".'))
 
 
 # ======================================================================= scan
@@ -246,7 +250,9 @@ def scan_coordinate(symbols, coords, settings, coordinate, values, mode="rigid",
     q0 = geomove.measure(X0, type_, atoms)
     relaxed = mode == "relaxed"
     if relaxed and options.is_correlated(settings):
-        raise ReactionError("posthf_relaxed", "MP2 / CCSD / CCSD(T) では緩和走査はできません．「固定」にするか，理論を HF か DFT にしてください．")
+        raise ReactionError("posthf_relaxed", tr("MP2 / CCSD / CCSD(T) では緩和走査はできません．「固定」にするか，理論を HF か DFT にしてください．",
+                                                 'A relaxed scan is not available with MP2, CCSD or CCSD(T). Choose '
+                                                 '"Rigid", or set the theory to HF or DFT.'))
     quiet = (lambda t, **k: None if t in ("scf_iter", "log") else emit(t, **k))
     unit = geomove.UNITS[type_]
     d = 4 if type_ == "bond" else 2
@@ -255,7 +261,8 @@ def scan_coordinate(symbols, coords, settings, coordinate, values, mode="rigid",
     n = len(values)
     for i, v in enumerate(values):
         txt = f"{v:.{d}f} {unit}"
-        emit("stage", text=f"点 {i + 1}/{n}: {geomove.NAMES_JA[type_]} {txt} の{'構造を緩和' if relaxed else 'SCF を計算'}中…")
+        emit("stage", text=tr(f"点 {i + 1}/{n}: {geomove.NAMES[type_]} {txt} の{'構造を緩和' if relaxed else 'SCF を計算'}中…",
+                              f"Point {i + 1}/{n}: {'optimizing the structure' if relaxed else 'running the SCF'} at {geomove.NAMES[type_]} {txt}…"))
         n_grad, note = 0, ""
         if not relaxed:
             X = geomove.set_coordinate(symbols, X0, type_, atoms, v, adj=adj)
@@ -282,14 +289,16 @@ def scan_coordinate(symbols, coords, settings, coordinate, values, mode="rigid",
                 # nothing evaluated (geomeTRIC failed at once): single point at the start geometry
                 calc.run_scf(mf, quiet, label=f"scan {type_} = {v:.4f} (fallback)")
                 X, e, conv = Xs, float(mf.e_tot), False
-                note = "構造緩和を始められませんでした．固定した構造のエネルギーです．"
+                note = tr("構造緩和を始められませんでした．固定した構造のエネルギーです．",
+                          "The geometry optimization could not be started. This is the energy of the rigid structure.")
             else:
                 X = align_to(info["final"], Xs, masses)
                 e = float(info["energy"])
                 conv = bool(info["converged"]) and all(c["converged"] for c in info["calls"][-1:])
                 if not info["converged"]:
-                    note = ("最大ステップ数までに構造緩和が収束しませんでした．" if info["error"] and "not converged" in info["error"]
-                            else "構造緩和の途中でエラーが起きました．")
+                    note = (tr("最大ステップ数までに構造緩和が収束しませんでした．",
+                               "The geometry optimization did not converge within the maximum number of steps.") if info["error"] and "not converged" in info["error"]
+                            else tr("構造緩和の途中でエラーが起きました．", "An error occurred during the geometry optimization."))
                     emit("log", text=f"relaxed point {i + 1}: {info['error']}")
             if conv:
                 prev = X.copy()
@@ -305,19 +314,21 @@ def scan_coordinate(symbols, coords, settings, coordinate, values, mode="rigid",
         points.append(p)
         emit("scan_point", **p)
         emit("progress", fraction=(i + 1) / n,
-             text=f"点 {i + 1}/{n}: {txt}，E = {e * HARTREE_TO_EV:.4f} eV{'' if conv else '（未収束）'}")
+             text=tr(f"点 {i + 1}/{n}: {txt}，E = {e * HARTREE_TO_EV:.4f} eV{'' if conv else '（未収束）'}",
+                     f"Point {i + 1}/{n}: {txt}, E = {e * HARTREE_TO_EV:.4f} eV{'' if conv else ' (not converged)'}"))
     s = settings
     clabel = geomove.label(symbols, type_, atoms)
-    label = (f"{options.theory_label(s)} / {options.basis_label(s['basis'])}，{geomove.NAMES_JA[type_]} {clabel}，"
-             f"{'緩和' if relaxed else '固定'}")
+    sep = tr("，", ", ")        # the page looks for the first one (panel-scan.js scanLabel)
+    label = (f"{options.theory_label(s)} / {options.basis_label(s['basis'])}{sep}{geomove.NAMES[type_]} {clabel}{sep}"
+             + (tr("緩和", "relaxed") if relaxed else tr("固定", "rigid")))
     if s["charge"]:
-        label += f"，電荷 {s['charge']:+d}"
+        label += tr(f"，電荷 {s['charge']:+d}", f", charge {s['charge']:+d}")
     if s["spin"]:
-        label += f"，2S = {s['spin']}"
+        label += f"{sep}2S = {s['spin']}"
     out = {"label": label, "settings": dict(s), "method_label": options.method_label(s),
            "theory_label": options.theory_label(s), "atoms": list(symbols),
            "coordinate": {"type": type_, "atoms": atoms, "label": clabel, "unit": unit,
-                          "name": geomove.NAMES_JA[type_]},
+                          "name": str(geomove.NAMES[type_])},
            "mode": "relaxed" if relaxed else "rigid", "q_current": float(q0),
            "points": points, "timing_s": round(time.perf_counter() - t0, 3)}
     out.update(scan_extrema(points))
@@ -346,7 +357,7 @@ def diatomic_extras(sc, symbols, coords):
     """New fields of 0.3 for the 0.2.3 diatomic scan (results only gain fields)."""
     X = np.asarray(coords, float)
     sc["coordinate"] = {"type": "bond", "atoms": [0, 1], "label": geomove.label(symbols, "bond", [0, 1]),
-                        "unit": "Å", "name": geomove.NAMES_JA["bond"]}
+                        "unit": "Å", "name": str(geomove.NAMES["bond"])}
     sc["mode"] = "rigid"
     sc["q_current"] = sc.get("r_current")
     for p in sc["points"]:
@@ -376,27 +387,30 @@ class _Stage:
         raise ReactionError(self.code, self.message, detail) from ev
 
 
-ENV_HINT = "溶媒や分散補正を使っているときは，それを外して同じ計算ができるか試すと原因がわかります．"
+ENV_HINT = Text("溶媒や分散補正を使っているときは，それを外して同じ計算ができるか試すと原因がわかります．",
+                "To find the cause, try whether the same calculation works without the solvent or the dispersion correction.")
 
 
 def _env_note(settings):
-    """'（溶媒 水，分散補正 D3(BJ)）' when an environment setting is active, else ''."""
+    """'（溶媒 水，分散補正 D3(BJ)）' / ' (solvent water, …)' when an environment setting is active, else ''."""
     parts = []
     sv = settings.get("solvent")
     if sv and sv != "none":
-        parts.append(f"溶媒 {sv}")
+        parts.append(tr(f"溶媒 {sv}", f"solvent {sv}"))
     dp = settings.get("dispersion")
     if dp and dp != "none":
-        parts.append(f"分散補正 {dp}")
-    return f"（{'，'.join(parts)}）" if parts else ""
+        parts.append(tr(f"分散補正 {dp}", f"dispersion correction {dp}"))
+    return tr(f"（{'，'.join(parts)}）", f" ({', '.join(parts)})") if parts else ""
 
 
-TS_NOTE = ("遷移状態：虚数振動数が 1 本（{v}）あり，その振動の向きが反応座標です．"
-           "「反応経路」タブの「反応経路（IRC）をたどる」で，両側の谷へ下る道をたどれます．")
+TS_NOTE = Text("遷移状態：虚数振動数が 1 本（{v}）あり，その振動の向きが反応座標です．"
+               "「反応経路」タブの「反応経路（IRC）をたどる」で，両側の谷へ下る道をたどれます．",
+               "Transition state: there is exactly one imaginary frequency ({v}), and the direction of that vibration is the "
+               'reaction coordinate. "Follow the reaction path (IRC)" in the "Reaction path" tab follows the way down into the '
+               "valleys on both sides.")
 
 
 STATIONARY_GMAX = 4.5e-4    # Hartree/Bohr: geomeTRIC's default convergence_gmax (the optimisation threshold)
-_IMAG_SENTENCE = re.compile(r"虚数振動数が \d+ 個あります.*?ください．")
 
 
 def annotate_stationarity(vib, mf, emit=_noop):
@@ -408,33 +422,56 @@ def annotate_stationarity(vib, mf, emit=_noop):
         return
     g = np.asarray(mf.nuc_grad_method().kernel(), float)
     gmax = float(np.abs(g).max())
-    n_im = sum(1 for m in vib.get("modes") or [] if m.get("freq_cm", 0) < 0)
+    n_im = _n_imaginary(vib)
     stationary = gmax < STATIONARY_GMAX
     vib["grad_max_au"] = gmax
     vib["stationary"] = stationary
     emit("log", text=f"vibration: max|gradient| = {gmax:.2e} Ha/Bohr, stationary = {stationary}")
-    if stationary and n_im == 1:
-        text = ("虚数振動数が 1 個あります（負の値で表示）．勾配がほぼ 0 の停留点なので，遷移状態（反応の峠）です："
-                "その振動の向きが反応座標です．「⑦ 遷移状態の探索」で確かめると，「⑧ 反応経路（IRC）」で両側の谷へたどれます．"
-                "極小の振動を調べたいときは，構造緩和をしてください．")
-    elif stationary:
-        text = (f"虚数振動数が {n_im} 個あります（負の値で表示）．勾配がほぼ 0 の停留点ですが，エネルギー極小でも"
-                "遷移状態でもありません（高次の鞍点）．先に構造緩和をしてから振動解析をしてください．")
-    else:
-        text = (f"虚数振動数が {n_im} 個あります（負の値で表示）．ただしこの構造は停留点ではありません"
-                f"（勾配の最大 {gmax:.1e} Hartree/Bohr）．停留点でない構造の振動数には厳密な意味がなく，"
-                "遷移状態かどうかもわかりません．先に構造緩和をするか，「⑦ 遷移状態の探索」をしてください．")
     note = vib.get("note") or ""
-    vib["note"] = _IMAG_SENTENCE.sub(lambda _m: text, note, count=1) if _IMAG_SENTENCE.search(note) \
-        else (text + (" " + note if note else ""))
+    text, generic = _imaginary_text(vib), calc.imaginary_note(n_im)
+    vib["note"] = note.replace(generic, text, 1) if generic in note else (text + (" " + note if note else ""))
+
+
+def _n_imaginary(vib):
+    return sum(1 for m in vib.get("modes") or [] if m.get("freq_cm", 0) < 0)
+
+
+def _imaginary_text(vib):
+    """What ``annotate_stationarity`` writes instead of ``calc.imaginary_note`` (current language)."""
+    n_im, gmax, stationary = _n_imaginary(vib), vib["grad_max_au"], vib["stationary"]
+    if stationary and n_im == 1:
+        return tr("虚数振動数が 1 個あります（負の値で表示）．勾配がほぼ 0 の停留点なので，遷移状態（反応の峠）です："
+                  "その振動の向きが反応座標です．「⑦ 遷移状態の探索」で確かめると，「⑧ 反応経路（IRC）」で両側の谷へたどれます．"
+                  "極小の振動を調べたいときは，構造緩和をしてください．",
+                  "There is 1 imaginary frequency (shown as a negative value). This is a stationary point (the gradient is "
+                  "almost 0), so it is a transition state (the top of the barrier of the reaction): the direction of that vibration is "
+                  'the reaction coordinate. Once "⑦ Transition-state search" has confirmed it, "⑧ Reaction path (IRC)" can follow '
+                  "the path into the valleys on both sides. To study the vibrations of a minimum, run a geometry optimization first.")
+    elif stationary:
+        return tr(f"虚数振動数が {n_im} 個あります（負の値で表示）．勾配がほぼ 0 の停留点ですが，エネルギー極小でも"
+                  "遷移状態でもありません（高次の鞍点）．先に構造緩和をしてから振動解析をしてください．",
+                  f"There are {n_im} imaginary frequencies (shown as negative values). This is a stationary point (the gradient is "
+                  "almost 0), but neither an energy minimum nor a transition state (it is a higher-order saddle point). Before the "
+                  "vibrational analysis, run a geometry optimization first.")
+    else:
+        return tr(f"虚数振動数が {n_im} 個あります（負の値で表示）．ただしこの構造は停留点ではありません"
+                  f"（勾配の最大 {gmax:.1e} Hartree/Bohr）．停留点でない構造の振動数には厳密な意味がなく，"
+                  "遷移状態かどうかもわかりません．先に構造緩和をするか，「⑦ 遷移状態の探索」をしてください．",
+                  f"There {plural(n_im, 'is', 'are')} {n_im} imaginary {plural(n_im, 'frequency', 'frequencies')} (shown as "
+                  f"{plural(n_im, 'a negative value', 'negative values')}). However, this structure is not a stationary point "
+                  f"(largest gradient {gmax:.1e} Hartree/Bohr). The frequencies of such a structure have no strict meaning, and "
+                  'they do not tell whether it is a transition state. Run a geometry optimization or "⑦ Transition-state search" first.')
 
 
 def _ts_vibration_note(vib, imag):
     """The vibration note of a verified TS: replace the generic imaginary-frequency sentence."""
     if vib.get("stationary") is False:
         return       # geomeTRIC stopped away from a stationary point: keep the true sentence
-    rest = _IMAG_SENTENCE.sub("", vib.get("note") or "").strip()
-    vib["note"] = (TS_NOTE.format(v=f"{abs(imag):.0f}i cm⁻¹") + (" " + rest if rest else "")).strip()
+    rest = (vib.get("note") or "").replace(calc.imaginary_note(_n_imaginary(vib)), "")
+    if "stationary" in vib:
+        rest = rest.replace(_imaginary_text(vib), "")
+    rest = rest.strip()
+    vib["note"] = (str(TS_NOTE).format(v=f"{abs(imag):.0f}i cm⁻¹") + (" " + rest if rest else "")).strip()
     vib["ts_verified"] = True
 
 
@@ -451,34 +488,48 @@ def ts_verdict(freqs):
 
 
 VERDICT_TEXT = {
-    "ts": "遷移状態です．虚数振動数がちょうど 1 つ（{v}）あり，その振動の向きが反応座標です．",
-    "minimum": "極小に落ちました（虚数振動数がありません）．初期構造が反応物か生成物に近すぎた可能性があります．"
-               "緩和走査で最高点の構造を作り，そこから探索してください．",
-    "higher_order": "高次の鞍点です（虚数振動数が {n} 個）．遷移状態ではありません．"
-                    "構造を少し変えるか，緩和走査の最高点から探索し直してください．",
+    "ts": Text("遷移状態です．虚数振動数がちょうど 1 つ（{v}）あり，その振動の向きが反応座標です．",
+               "This is a transition state. It has exactly one imaginary frequency ({v}), and the direction of that vibration "
+               "is the reaction coordinate."),
+    "minimum": Text("極小に落ちました（虚数振動数がありません）．初期構造が反応物か生成物に近すぎた可能性があります．"
+                    "緩和走査で最高点の構造を作り，そこから探索してください．",
+                    "The search ended in a minimum (there is no imaginary frequency). The initial structure may have been too close "
+                    "to the reactant or the product. Make the structure of the highest point with a relaxed scan and start the "
+                    "search from there."),
+    "higher_order": Text("高次の鞍点です（虚数振動数が {n} 個）．遷移状態ではありません．"
+                         "構造を少し変えるか，緩和走査の最高点から探索し直してください．",
+                         "This is a higher-order saddle point ({n} imaginary frequencies), not a transition state. "
+                         "Change the structure a little, or search again from the highest point of a relaxed scan."),
 }
 
 
 def ts_search(symbols, coords, settings, tolerance=0.1, max_steps=100, emit=_noop):
     """Transition-state search. Returns {ts, final: {coords, point_group, sym}, scf, arrays, vibration}."""
     from . import symmetry
-    _check_mean_field(settings, "遷移状態の探索")
+    _check_mean_field(settings, tr("遷移状態の探索", "The transition-state search"))
     if len(symbols) < 3:
-        raise ReactionError("needs_polyatomic", "遷移状態の探索には原子が 3 個以上必要です．")
+        raise ReactionError("needs_polyatomic", tr("遷移状態の探索には原子が 3 個以上必要です．",
+                                                   "The transition-state search needs at least 3 atoms."))
     t0 = time.perf_counter()
     X0 = np.asarray(coords, float)
     masses = _masses(symbols)
     mol = calc.build_mol(symbols, X0, settings)
     mf = calc.make_mf(mol, settings)
-    emit("stage", text=f"初期構造の SCF を計算中…（{options.method_label(settings)}/{settings['basis']}）")
+    emit("stage", text=tr(f"初期構造の SCF を計算中…（{options.method_label(settings)}/{settings['basis']}）",
+                          f"Running the SCF of the initial structure… ({options.method_label(settings)}/{settings['basis']})"))
     env = _env_note(settings)
-    with _Stage("ts_scf_failed", f"初期構造の SCF でエラーが起きました{env}．構造，電荷，スピンを確認してください．{ENV_HINT if env else ''}"):
+    with _Stage("ts_scf_failed", tr(f"初期構造の SCF でエラーが起きました{env}．構造，電荷，スピンを確認してください．{ENV_HINT if env else ''}",
+                                    f"An error occurred in the SCF of the initial structure{env}. Check the structure, "
+                                    f"the charge and the spin. {ENV_HINT if env else ''}")):
         calc.run_scf(mf, emit, label="TS guess SCF")
     e_guess = float(mf.e_tot)
-    emit("stage", text="初期構造のヘッセ行列（エネルギーの 2 階微分）を計算中…")
-    emit("progress", fraction=0.05, text="初期構造のヘッセ行列を計算中")
+    emit("stage", text=tr("初期構造のヘッセ行列（エネルギーの 2 階微分）を計算中…",
+                          "Calculating the Hessian of the initial structure (second derivatives of the energy)…"))
+    emit("progress", fraction=0.05, text=tr("初期構造のヘッセ行列を計算中", "Calculating the Hessian of the initial structure"))
     th = time.perf_counter()
-    with _Stage("ts_hessian_failed", f"初期構造のヘッセ行列（2 階微分）を計算できませんでした{env}．{ENV_HINT if env else '構造を確認してください．'}"):
+    with _Stage("ts_hessian_failed", tr(f"初期構造のヘッセ行列（2 階微分）を計算できませんでした{env}．{ENV_HINT if env else '構造を確認してください．'}",
+                                        f"The Hessian (second derivatives) of the initial structure could not be "
+                                        f"calculated{env}. {ENV_HINT if env else 'Check the structure.'}")):
         H0 = hessian_matrix(mf)
         f0, _ = harmonic(mol, H0)
     t_h0 = time.perf_counter() - th
@@ -487,8 +538,11 @@ def ts_search(symbols, coords, settings, tolerance=0.1, max_steps=100, emit=_noo
              "hessian_s": round(t_h0, 3), "warning": ""}
     emit("log", text=f"guess Hessian: {n_neg} negative eigenvalue(s), lowest frequency {guess['lowest_cm']:.1f} cm-1 ({t_h0:.2f} s)")
     if n_neg == 0:
-        guess["warning"] = ("初期構造のヘッセ行列に負の固有値がありません（虚数振動数 0 個）．この構造は遷移状態から遠いかもしれません．"
-                            "探索は続けますが，極小に落ちることがあります．緩和走査の最高点の構造から始めるのがおすすめです．")
+        guess["warning"] = tr("初期構造のヘッセ行列に負の固有値がありません（虚数振動数 0 個）．この構造は遷移状態から遠いかもしれません．"
+                              "探索は続けますが，極小に落ちることがあります．緩和走査の最高点の構造から始めるのがおすすめです．",
+                              "The Hessian of the initial structure has no negative eigenvalue (no imaginary frequency). This structure "
+                              "may be far from the transition state. The search goes on, but it may end in a minimum. It is better to "
+                              "start from the structure of the highest point of a relaxed scan.")
         emit("stage", text=guess["warning"])
     steps = []
 
@@ -499,33 +553,47 @@ def ts_search(symbols, coords, settings, tolerance=0.1, max_steps=100, emit=_noo
         steps.append(step)
         emit("geom_step", **step)
         emit("progress", fraction=min(0.85, 0.1 + 0.75 * len(steps) / max(max_steps, 1)),
-             text=f"ステップ {len(steps)}: E = {step['energy_ev']:.4f} eV，勾配の最大値 {step['grad_max']:.2e} Ha/Bohr")
+             text=tr(f"ステップ {len(steps)}: E = {step['energy_ev']:.4f} eV，勾配の最大値 {step['grad_max']:.2e} Ha/Bohr",
+                     f"Step {len(steps)}: E = {step['energy_ev']:.4f} eV, largest gradient {step['grad_max']:.2e} Ha/Bohr"))
 
-    emit("stage", text="遷移状態を探索中（geomeTRIC，transition=True，座標系 DLC）…")
+    emit("stage", text=tr("遷移状態を探索中（geomeTRIC，transition=True，座標系 DLC）…",
+                          "Searching for the transition state (geomeTRIC, transition=True, DLC coordinates)…"))
     prog, info = run_geometric(mf, emit=emit, on_call=on_call, transition=True, coordsys="dlc",
                                hessian_matrix=H0, maxiter=int(max_steps))
     if info["final"] is None:
-        raise ReactionError("ts_failed", f"遷移状態の探索（geomeTRIC）が最初のステップで止まりました{env}．"
-                            f"初期構造を確認してください．{ENV_HINT if env else ''}", str(info["error"]))
+        raise ReactionError("ts_failed", tr(f"遷移状態の探索（geomeTRIC）が最初のステップで止まりました{env}．"
+                                               f"初期構造を確認してください．{ENV_HINT if env else ''}",
+                                               f"The transition-state search (geomeTRIC) stopped at the first step{env}. "
+                                               f"Check the initial structure. {ENV_HINT if env else ''}"), str(info["error"]))
     Xf = align_to(info["final"], X0, masses)
     tol = min(float(tolerance), 0.01)
-    emit("stage", text="見つかった構造の点群を判定しています（原子は動かしません）…")
+    emit("stage", text=tr("見つかった構造の点群を判定しています（原子は動かしません）…",
+                          "Determining the point group of the structure found (the atoms are not moved)…"))
     working, pg, sym = symmetry.analyze(symbols, Xf, tol, False)
-    emit("log", text=f"TS structure: point group {pg['schoenflies']} (tolerance {tol} A, not symmetrised)")
+    emit("log", text=f"TS structure: point group {pg['schoenflies']} (tolerance {pg['tolerance']:g} A, not symmetrised)")
     # final frequencies: the app's own vibration route (③), nothing patched on the mean-field object
-    with _Stage("ts_frequency_failed", f"見つかった構造の振動数（ヘッセ行列）を計算できませんでした{env}．"
-                f"探索は終わっていますが，遷移状態かどうか確かめられません．{ENV_HINT if env else ''}"):
+    with _Stage("ts_frequency_failed", tr(f"見つかった構造の振動数（ヘッセ行列）を計算できませんでした{env}．"
+                                          f"探索は終わっていますが，遷移状態かどうか確かめられません．{ENV_HINT if env else ''}",
+                                          f"The frequencies (Hessian) of the structure found could not be calculated{env}. The search "
+                                          f"has finished, but it cannot be checked whether this is a transition state. {ENV_HINT if env else ''}")):
         scf_res, arrays, vib = calc.vibration(symbols, working, settings, sym, emit)
     freqs = [m["freq_cm"] for m in vib["modes"]]
     verdict, imag, small = ts_verdict(freqs)
-    msg = VERDICT_TEXT[verdict].format(v=f"{abs(imag[0]):.0f}i cm⁻¹" if imag else "", n=len(imag))
+    msg = str(VERDICT_TEXT[verdict]).format(v=f"{abs(imag[0]):.0f}i cm⁻¹" if imag else "", n=len(imag))
     if not info["converged"]:
-        msg = ("最大ステップ数までに探索が収束しませんでした．最後の構造の振動数で判定しています．" if info["error"] and "not converged" in info["error"]
-               else "探索の途中でエラーが起きました．最後の構造の振動数で判定しています．") + msg
+        msg = (tr("最大ステップ数までに探索が収束しませんでした．最後の構造の振動数で判定しています．",
+                  "The search did not converge within the maximum number of steps. The verdict is based on the frequencies of the last structure. ")
+               if info["error"] and "not converged" in info["error"]
+               else tr("探索の途中でエラーが起きました．最後の構造の振動数で判定しています．",
+                       "An error occurred during the search. The verdict is based on the frequencies of the last structure. ")) + msg
     if small:
-        msg += f"（ほかに {len(small)} 個のごく小さい虚数振動数（{IMAG_THRESHOLD_CM:.0f} cm⁻¹ 未満）があります．数値誤差とみなしました．）"
+        msg += tr(f"（ほかに {len(small)} 個のごく小さい虚数振動数（{IMAG_THRESHOLD_CM:.0f} cm⁻¹ 未満）があります．数値誤差とみなしました．）",
+                  f" (There {plural(len(small), 'is', 'are')} also {len(small)} very small imaginary "
+                  f"{plural(len(small), 'frequency', 'frequencies')}, below {IMAG_THRESHOLD_CM:.0f} cm⁻¹, taken as "
+                  f"numerical error.)")
     if verdict == "ts" and guess["n_negative"] == 0:
-        msg += "（初期構造には負の固有値がありませんでしたが，遷移状態に到達しました．）"
+        msg += tr("（初期構造には負の固有値がありませんでしたが，遷移状態に到達しました．）",
+                  " (The initial structure had no negative eigenvalue, but the search reached the transition state.)")
     ts = {"converged": bool(info["converged"]), "verdict": verdict, "message": msg,
           "n_imag": len(imag), "imag_cm": imag[0] if imag else None, "imag_all_cm": imag,
           "small_imag_cm": small,
@@ -537,12 +605,13 @@ def ts_search(symbols, coords, settings, tolerance=0.1, max_steps=100, emit=_noo
           "point_group": pg["schoenflies"], "max_steps": int(max_steps),
           "geometric_error": info["error"] or "", "timing_s": round(time.perf_counter() - t0, 3)}
     if not scf_res.get("converged", True):
-        ts["message"] += "（最後の SCF が収束していません．振動数は信頼できません．）"
+        ts["message"] += tr("（最後の SCF が収束していません．振動数は信頼できません．）",
+                            " (The last SCF did not converge. The frequencies are not reliable.)")
     if verdict == "ts":
         _ts_vibration_note(vib, imag[0])
     emit("log", text=f"TS search: verdict {verdict}, imaginary {imag}, E = {scf_res['e_tot_ha']:.10f} Ha, "
                      f"{len(steps)} gradients, converged = {info['converged']}")
-    return {"ts": ts, "final": {"coords": working, "point_group": pg, "sym": sym}, "scf": scf_res,
+    return {"ts": ts, "final": {"coords": working, "point_group": localize(pg), "sym": sym}, "scf": scf_res,
             "arrays": arrays, "vibration": vib}
 
 
@@ -609,7 +678,7 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
     A direction that stalls (``STALL_STEPS`` gradients without moving) or does not finish keeps
     the frames computed so far and is marked incomplete; the other direction is kept as it is.
     """
-    _check_mean_field(settings, "反応経路（IRC）の計算")
+    _check_mean_field(settings, tr("反応経路（IRC）の計算", "The reaction path (IRC)"))
     t0 = time.perf_counter()
     env = _env_note(settings)
     X_ts = np.asarray(coords, float)
@@ -617,13 +686,17 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
     mol = calc.build_mol(symbols, X_ts, settings)
     mf = calc.make_mf(mol, settings)
     mf.conv_tol = min(float(getattr(mf, "conv_tol", 1e-9)), IRC_SCF_CONV_TOL)
-    emit("stage", text="遷移状態の SCF を計算中…")
-    with _Stage("irc_scf_failed", f"遷移状態の SCF でエラーが起きました{env}．{ENV_HINT if env else '構造と計算条件を確認してください．'}"):
+    emit("stage", text=tr("遷移状態の SCF を計算中…", "Running the SCF of the transition state…"))
+    with _Stage("irc_scf_failed", tr(f"遷移状態の SCF でエラーが起きました{env}．{ENV_HINT if env else '構造と計算条件を確認してください．'}",
+                                     f"An error occurred in the SCF of the transition state{env}. "
+                                     f"{ENV_HINT if env else 'Check the structure and the calculation settings.'}")):
         calc.run_scf(mf, emit, label="IRC: TS SCF")
     e_ts = float(mf.e_tot)
     if hessian is None or np.asarray(hessian).shape != (len(symbols), len(symbols), 3, 3):
-        emit("stage", text="遷移状態のヘッセ行列を計算中…")
-        with _Stage("irc_hessian_failed", f"遷移状態のヘッセ行列（2 階微分）を計算できませんでした{env}．{ENV_HINT if env else ''}"):
+        emit("stage", text=tr("遷移状態のヘッセ行列を計算中…", "Calculating the Hessian of the transition state…"))
+        with _Stage("irc_hessian_failed", tr(f"遷移状態のヘッセ行列（2 階微分）を計算できませんでした{env}．{ENV_HINT if env else ''}",
+                                             f"The Hessian (second derivatives) of the transition state could not be "
+                                             f"calculated{env}. {ENV_HINT if env else ''}")):
             hessian = hessian_matrix(mf)
     if mode is None:
         f, modes = harmonic(mol, hessian)
@@ -644,7 +717,8 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
             emit("geom_step", step=k - 1, energy_ha=c["energy"], energy_ev=c["energy"] * HARTREE_TO_EV,
                  grad_max=c["grad_max"], grad_rms=c["grad_rms"], coords=_coords_json(Xs))
             emit("progress", fraction=min(0.95, (d_i + min(1.0, len(calls) / max(max_steps, 1))) / 2.0),
-                 text=f"勾配 {k} 回目（{'1 つ目' if d_i == 0 else '2 つ目'}の向き）: E − E(TS) = {de:.1f} kJ/mol")
+                 text=tr(f"勾配 {k} 回目（{'1 つ目' if d_i == 0 else '2 つ目'}の向き）: E − E(TS) = {de:.1f} kJ/mol",
+                         f"Gradient {k} ({'first' if d_i == 0 else 'second'} direction): E − E(TS) = {de:.1f} kJ/mol"))
             if last["X"] is not None and np.max(np.abs(c["coords"] - last["X"])) < STALL_DISP_ANG \
                     and c["grad_max"] > STALL_GRAD_MIN:
                 last["still"] += 1
@@ -654,7 +728,8 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
             if last["still"] >= STALL_STEPS:
                 raise _Stalled(f"no move for {STALL_STEPS} gradients")
 
-        emit("stage", text=f"反応経路（IRC）を{'1 つ目' if d_i == 0 else '2 つ目'}の向きにたどっています（geomeTRIC）…")
+        emit("stage", text=tr(f"反応経路（IRC）を{'1 つ目' if d_i == 0 else '2 つ目'}の向きにたどっています（geomeTRIC）…",
+                              f"Following the reaction path (IRC) in the {'first' if d_i == 0 else 'second'} direction (geomeTRIC)…"))
         prog, info = run_geometric(mf, emit=emit, on_call=on_call, irc=True, irc_direction=direction,
                                    hessian_matrix=hessian, maxiter=int(max_steps), trust=float(step),
                                    tmax=float(step), prebuild_topology=True)
@@ -697,16 +772,20 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
         if not complete and reason in ("stalled", "max_steps") and len(fr) >= 2:
             # geomeTRIC's IRC creeps with tiny steps near some ends (seen for B3LYP-D3(BJ) HCN, Fixes 1):
             # finish this side with an ordinary optimisation from the last frame (orange points)
-            emit("stage", text=f"{'1 つ目' if d_i == 0 else '2 つ目'}の向きの IRC が"
-                               f"{'進まなくなった' if reason == 'stalled' else '最大ステップ数に達した'}ので，"
-                               "その先を普通の構造緩和で求めています…")
+            emit("stage", text=tr(f"{'1 つ目' if d_i == 0 else '2 つ目'}の向きの IRC が"
+                                  f"{'進まなくなった' if reason == 'stalled' else '最大ステップ数に達した'}ので，"
+                                  "その先を普通の構造緩和で求めています…",
+                                  f"The IRC in the {'first' if d_i == 0 else 'second'} direction "
+                                  f"{'stopped advancing' if reason == 'stalled' else 'reached the maximum number of steps'}; "
+                                  "the rest is found with an ordinary geometry optimization…"))
             emit("log", text=f"IRC {direction}: {reason} after {len(calls)} gradients; finishing with an optimisation")
             mol_e = calc.build_mol(symbols, fr[-1], settings)
             mf_e = calc.make_mf(mol_e, settings)
             mf_e.conv_tol = mf.conv_tol
             ocalls = []
             try:
-                with _Stage("irc_finish_failed", "IRC の端の構造緩和でエラーが起きました．"):
+                with _Stage("irc_finish_failed", tr("IRC の端の構造緩和でエラーが起きました．",
+                                                    "An error occurred in the geometry optimization at the end of the IRC.")):
                     calc.run_scf(mf_e, emit, label="IRC end SCF")
                     p2, inf2 = run_geometric(mf_e, emit=emit, on_call=lambda c: (ocalls.append(c), n_all.append(c)),
                                              maxiter=FINISH_OPT_STEPS)
@@ -771,9 +850,12 @@ def _assemble_irc(symbols, X_ts, e_ts, mode, sides, settings, max_steps, step, c
                 sd[key] = sd[key][::-1]
     if all(len(sd["frames"]) < 2 for sd in sides.values()):
         raise ReactionError("irc_failed",
-                            f"反応経路（IRC）が遷移状態から 1 歩も進めませんでした{env}．"
-                            "刻み（ステップの大きさ）を小さくするか，HF で同じ反応を試してください．"
-                            "遷移状態の結果はそのまま使えます．" + (ENV_HINT if env else ""),
+                            tr(f"反応経路（IRC）が遷移状態から 1 歩も進めませんでした{env}．"
+                               "刻み（ステップの大きさ）を小さくするか，HF で同じ反応を試してください．"
+                               "遷移状態の結果はそのまま使えます．",
+                               f"The reaction path (IRC) could not take a single step from the transition state{env}. "
+                               "Use a smaller step size, or try the same reaction with HF. "
+                               "The result of the transition state can still be used. ") + (str(ENV_HINT) if env else ""),
                             "; ".join(sd["error"] for sd in sides.values() if sd["error"]))
     # which direction is end B (positive phase of the imaginary mode)
     def first_proj(sd):
@@ -812,10 +894,13 @@ def _assemble_irc(symbols, X_ts, e_ts, mode, sides, settings, max_steps, step, c
     b_ts = _bond_set(symbols, Y[k_ts])
     bA, bB = _bond_set(symbols, Y[0]), _bond_set(symbols, Y[-1])
     name = lambda i: f"{symbols[i]}{i + 1}"
-    REASON = {"stalled": "その向きで計算が進まなくなりました（同じ点で止まりました）",
-              "max_steps": f"最大ステップ数（{int(max_steps)}）に達しました",
-              "error": "その向きの計算でエラーが起きました",
-              "cancelled": "計算を取り消したので，こちらの側はたどっていません（片側のみ）"}
+    REASON = {"stalled": tr("その向きで計算が進まなくなりました（同じ点で止まりました）",
+                            "The calculation in this direction stopped advancing (it stayed at the same point)"),
+              "max_steps": tr(f"最大ステップ数（{int(max_steps)}）に達しました",
+                              f"The maximum number of steps ({int(max_steps)}) was reached"),
+              "error": tr("その向きの計算でエラーが起きました", "An error occurred in the calculation in this direction"),
+              "cancelled": tr("計算を取り消したので，こちらの側はたどっていません（片側のみ）",
+                              "The calculation was canceled, so this side was not followed (one side only)")}
 
     def end_info(tag, sd, Xe, ee, own, other):
         pairs = sorted({(i, j) for i in range(len(symbols)) for j in range(i + 1, len(symbols))}
@@ -825,7 +910,7 @@ def _assemble_irc(symbols, X_ts, e_ts, mode, sides, settings, max_steps, step, c
                      for i, j in pairs), key=lambda d: -abs(d["delta"]))[:3]
         only = [f"{name(i)}–{name(j)}" for i, j in sorted(own - other)]
         nfr = len(sd["frames"]) - 1
-        return {"label": f"端 {tag}", "e_ha": ee, "e_ev": ee * HARTREE_TO_EV,
+        return {"label": tr(f"端 {tag}", f"End {tag}"), "e_ha": ee, "e_ev": ee * HARTREE_TO_EV,
                 "e_rel_ts_kjmol": (ee - float(E[k_ts])) * HARTREE_TO_KJMOL,
                 "coords": _coords_json(Xe), "changes": ch, "bonds_only_here": only,
                 "complete": bool(sd["complete"]), "reason": sd["reason"],
@@ -863,36 +948,49 @@ def _assemble_irc(symbols, X_ts, e_ts, mode, sides, settings, max_steps, step, c
     known = any(f is not None for f in flags)
     complete = endA["complete"] and endB["complete"]
     if known and any(flags):
-        note = "端の近くの橙色の点は IRC のあとの普通の構造緩和の点です．"
+        note = tr("端の近くの橙色の点は IRC のあとの普通の構造緩和の点です．",
+                  "The orange points near the ends belong to the ordinary geometry optimization after the IRC. ")
     else:
         note = ""
     if complete:
-        note += "両端は IRC のあとに構造緩和で求めた極小です．"
+        note += tr("両端は IRC のあとに構造緩和で求めた極小です．", "Both ends are minima found by a geometry optimization after the IRC. ")
         fin = [e["label"] for e in (endA, endB) if e["finished_by_opt"]]
         for e in (endA, endB):
             if e["finished_by_opt"]:
-                why = ("最大ステップ数に達した" if e["finish_reason"] == "max_steps"
-                       else "途中で進まなくなった（同じ点で止まった）")
-                note += (f"{e['label']} の側は IRC が{why}ので，その先を普通の構造緩和で求めました"
-                         "（その部分は最急降下の道すじそのものではありません）．")
+                why = (tr("最大ステップ数に達した", "reached the maximum number of steps") if e["finish_reason"] == "max_steps"
+                       else tr("途中で進まなくなった（同じ点で止まった）", "stopped advancing on the way (it stayed at the same point)"))
+                note += tr(f"{e['label']} の側は IRC が{why}ので，その先を普通の構造緩和で求めました"
+                           "（その部分は最急降下の道すじそのものではありません）．",
+                           f"{e['label']}: the IRC {why}, so the rest was found with an ordinary geometry optimization "
+                           "(that part is not the steepest-descent path itself). ")
     else:
         bad = [e for e in (endA, endB) if not e["complete"]]
         for e in bad:
             if e["reason"] == "cancelled":
-                note += f"{e['label']} の側は，計算を取り消したのでたどっていません（片側のみ）．"
+                note += tr(f"{e['label']} の側は，計算を取り消したのでたどっていません（片側のみ）．",
+                           f"{e['label']}: this side was not followed because the calculation was canceled (one side only). ")
             else:
-                note += f"{e['label']} の側は途中までです（{e['reason_text']}）．"
-        note += "途中までの側の端は極小ではないので，その側の障壁と反応エネルギーは参考値です．"
+                note += tr(f"{e['label']} の側は途中までです（{e['reason_text']}）．",
+                           f"{e['label']}: this side is incomplete. {e['reason_text']}. ")
+        note += tr("途中までの側の端は極小ではないので，その側の障壁と反応エネルギーは参考値です．",
+                   "The end of an incomplete side is not a minimum, so the barrier on that side and the reaction energy "
+                   "are only a rough guide. ")
         reasons = {e["reason"] for e in bad}
         if "stalled" in reasons or "error" in reasons:
-            note += ("計算が止まったときは，刻み（ステップの大きさ）を小さくしてもう一度たどってください．"
-                     "DFT で起きるときは，同じ反応を HF で試すのも手です．")
+            note += tr("計算が止まったときは，刻み（ステップの大きさ）を小さくしてもう一度たどってください．"
+                       "DFT で起きるときは，同じ反応を HF で試すのも手です．",
+                       "If the calculation got stuck, follow the path again with a smaller step size. "
+                       "If this happens with DFT, you can also try the same reaction with HF. ")
         if "max_steps" in reasons:
-            note += ("最大ステップ数に達したときは，最大ステップ数を増やしてもう一度たどるか，途中の端の構造を「使う」で"
-                     "作業構造にして構造緩和をし，その先を求めてください．")
+            note += tr("最大ステップ数に達したときは，最大ステップ数を増やしてもう一度たどるか，途中の端の構造を「使う」で"
+                       "作業構造にして構造緩和をし，その先を求めてください．",
+                       "If the maximum number of steps was reached, follow the path again with more steps, or make the structure of "
+                       'the incomplete end the working structure ("Use the structure of end …") and find the rest with a '
+                       "geometry optimization. ")
         if "cancelled" in reasons:
-            note += "両側をたどるには，もう一度「反応経路（IRC）をたどる」を実行してください．"
-        note += "遷移状態の結果はそのまま使えます．"
+            note += tr("両側をたどるには，もう一度「反応経路（IRC）をたどる」を実行してください．",
+                       'To follow both sides, run "Follow the reaction path (IRC)" again. ')
+        note += tr("遷移状態の結果はそのまま使えます．", "The result of the transition state can still be used.")
     out = {"points": pts, "ts_index": int(k_ts), "s_unit": "amu^1/2 Bohr",
            "e_ts_ha": eTS, "e_ts_ev": eTS * HARTREE_TO_EV,
            "barrier_forward_kjmol": fwd_b * HARTREE_TO_KJMOL, "barrier_forward_ev": fwd_b * HARTREE_TO_EV,
@@ -903,7 +1001,7 @@ def _assemble_irc(symbols, X_ts, e_ts, mode, sides, settings, max_steps, step, c
            "relax_known": known, "max_steps": int(max_steps), "step": float(step),
            "scf_conv_tol": float(conv_tol),
            "settings": dict(settings), "method_label": options.method_label(settings),
-           "note": note, "geometric_error": "; ".join(sd["error"] for sd in (sideA, sideB) if sd["error"]),
+           "note": note.strip(), "geometric_error": "; ".join(sd["error"] for sd in (sideA, sideB) if sd["error"]),
            "timing_s": round(time.perf_counter() - t0, 3)}
     emit("log", text=f"IRC: {len(pts)} frames, {int(n_grad_total)} gradients, complete = {complete}, barriers "
                      f"{out['barrier_forward_kjmol']:.1f} / {out['barrier_reverse_kjmol']:.1f} kJ/mol, s {s[0]:.2f} .. {s[-1]:.2f}")

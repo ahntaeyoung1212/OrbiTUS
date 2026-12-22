@@ -1,5 +1,5 @@
 // Action ⑤ 「結合長の走査」 (dialog) and tab 「走査」 (energy against bond length).
-import { S, t } from './strings.js';
+import { S, t, L, LANG } from './strings.js';
 import { h, esc, fmt, safeHtml } from './format.js';
 import { api } from './api.js';
 import { state, on, touch, jobRunning } from './store.js';
@@ -14,6 +14,10 @@ import { settingSuffix } from './registry.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const COLORS = ['#1F6FD1', '#D1342F', '#1E9E4A', '#8A4FC7', '#B7791F', '#0F8B8D', '#C2185B', '#5D4037'];
 const LIVE = '__live__';
+const EN = LANG === 'en';
+
+/** 'E = −2039.493575 eV'; in English it stays on one line (a line break may come before it). */
+const energyText = (ev) => (EN ? `<span style="white-space:nowrap">E = ${esc(fmt(ev, 6))} eV</span>` : `E = ${esc(fmt(ev, 6))} eV`);
 
 const round05 = (x) => Math.round(x / 0.05) * 0.05;
 
@@ -80,27 +84,27 @@ function openGeneralScanDialog() {
   const est = h('div', { class: 'estimate', text: S.estimating });
   const err = h('div', { class: 'banner banner-bad', hidden: true });
   const body = h('div', { class: 'scan-dialog' },
-    h('p', { class: 'sub', text: '選んだ座標（結合長・結合角・二面角）を等間隔に変えて，各点の全エネルギーを計算します．作業中の構造は変わりません．' }),
-    h('div', { class: 'rx-section', text: '走査する座標' }), box,
-    h('div', { class: 'rx-section', text: '範囲' }),
+    h('p', { class: 'sub', text: L('選んだ座標（結合長・結合角・二面角）を等間隔に変えて，各点の全エネルギーを計算します．作業中の構造は変わりません．', 'Changes the chosen coordinate (bond length, bond angle or dihedral angle) in equal steps and calculates the total energy at each point. The working structure does not change.') }),
+    h('div', { class: 'rx-section', text: L('走査する座標', 'Coordinate to scan') }), box,
+    h('div', { class: 'rx-section', text: L('範囲', 'Range') }),
     h('div', { class: 'scan-grid' },
       h('label', null, lStart, rStart),
       h('label', null, lStop, rStop),
       h('label', null, h('span', { class: 'lbl', text: S.scanN }), nPts)),
-    h('div', { class: 'rx-section', text: '方法' }),
+    h('div', { class: 'rx-section', text: L('方法', 'Method') }),
     h('div', { class: 'rx-mode' },
-      h('label', null, mRigid, h('span', null, h('b', { text: '固定' }), h('span', { class: 'sub', text: 'ほかの結合長や角度はそのままで，選んだ座標だけを変えます（速い．山の高さは大きめに出ます）．' }))),
-      h('label', null, mRelax, h('span', null, h('b', { text: '緩和' }), h('span', { class: 'sub', text: corr
-        ? 'MP2 / CCSD では使えません（HF か DFT にしてください）．'
-        : '各点で選んだ座標だけを固定し，ほかの座標を構造緩和します（遅い．実際の反応の道すじに近い）．' })))),
+      h('label', null, mRigid, h('span', null, h('b', { text: L('固定', 'Rigid') }), h('span', { class: 'sub', text: L('ほかの結合長や角度はそのままで，選んだ座標だけを変えます（速い．山の高さは大きめに出ます）．', 'Changes only the chosen coordinate and keeps the other bond lengths and angles (fast; the barrier comes out too high).') }))),
+      h('label', null, mRelax, h('span', null, h('b', { text: L('緩和', 'Relaxed') }), h('span', { class: 'sub', text: corr
+        ? L('MP2 / CCSD では使えません（HF か DFT にしてください）．', 'Not available with MP2 / CCSD (choose HF or DFT).')
+        : L('各点で選んだ座標だけを固定し，ほかの座標を構造緩和します（遅い．実際の反応の道すじに近い）．', 'Keeps only the chosen coordinate fixed at each point and optimizes all the others (slow; closer to the real course of the reaction).') })))),
     err, est);
   let cur = null;
   let lastEst = null;
   let ready = false;
   const setRange = (def) => {
     const u = COORD_UNITS[def.type];
-    lStart.textContent = `始め (${u})`;
-    lStop.textContent = `終わり (${u})`;
+    lStart.textContent = L(`始め (${u})`, `Start (${u})`);
+    lStop.textContent = L(`終わり (${u})`, `End (${u})`);
     const r = defaultScanRange(def.type, def.value);
     const d = def.type === 'bond' ? 2 : 0;
     rStart.value = fmt(r.a, d);
@@ -122,13 +126,13 @@ function openGeneralScanDialog() {
     const b = parseFloat(String(rStop.value).replace('−', '-'));
     const n = parseInt(nPts.value, 10);
     let msg = '';
-    if (!cur) msg = '走査する座標を選んでください．';
+    if (!cur) msg = L('走査する座標を選んでください．', 'Choose the coordinate to scan.');
     else if (cur.problem) msg = cur.problem;
-    else if (!isFinite(a) || !isFinite(b) || a === b) msg = '始めと終わりに別々の数値を入れてください．';
-    else if (!(n >= 3 && n <= 101)) msg = '点の数は 3 ～ 101 にしてください．';
-    else if (cur.type === 'bond' && !(a >= 0.3 && b >= 0.3 && a <= 10 && b <= 10)) msg = '結合長は 0.3 ～ 10 Å にしてください．';
-    else if (cur.type === 'angle' && !(a >= 1 && b >= 1 && a <= 180 && b <= 180)) msg = '結合角は 1 ～ 180° にしてください．';
-    else if (cur.type === 'dihedral' && !(Math.abs(a) <= 360 && Math.abs(b) <= 360 && Math.abs(b - a) <= 360)) msg = '二面角は −360 ～ 360° の間で，範囲は 360° 以内にしてください．';
+    else if (!isFinite(a) || !isFinite(b) || a === b) msg = L('始めと終わりに別々の数値を入れてください．', 'Enter two different numbers for the start and the end.');
+    else if (!(n >= 3 && n <= 101)) msg = L('点の数は 3 ～ 101 にしてください．', 'The number of points must be from 3 to 101.');
+    else if (cur.type === 'bond' && !(a >= 0.3 && b >= 0.3 && a <= 10 && b <= 10)) msg = L('結合長は 0.3 ～ 10 Å にしてください．', 'The bond length must be from 0.3 to 10 Å.');
+    else if (cur.type === 'angle' && !(a >= 1 && b >= 1 && a <= 180 && b <= 180)) msg = L('結合角は 1 ～ 180° にしてください．', 'The bond angle must be from 1 to 180°.');
+    else if (cur.type === 'dihedral' && !(Math.abs(a) <= 360 && Math.abs(b) <= 360 && Math.abs(b - a) <= 360)) msg = L('二面角は −360 ～ 360° の間で，範囲は 360° 以内にしてください．', 'The dihedral angle must be from −360 to 360°, and the range must not be larger than 360°.');
     return { a, b, n, ok: !msg, msg };
   };
   let estSeq = 0;
@@ -157,7 +161,7 @@ function openGeneralScanDialog() {
       const key = md === 'relaxed' && e.seconds && typeof e.seconds.scan_relaxed === 'number' ? 'scan_relaxed' : 'scan';
       const sec = e.seconds && typeof e.seconds[key] === 'number' ? fmtDuration(e.seconds[key]) : '–';
       est.className = e.cost && e.cost[key] === 'heavy' ? 'estimate heavy' : 'estimate';
-      est.innerHTML = `${e.hint ? `${esc(e.hint)}<br>` : ''}<b>${esc(t('scanEstimate', { n: v.n, time: sec }))}</b>${md === 'relaxed' ? '（緩和: 1 点あたり構造緩和を 1 回）' : ''}`;
+      est.innerHTML = `${e.hint ? `${esc(e.hint)}<br>` : ''}<b>${esc(t('scanEstimate', { n: v.n, time: sec }))}</b>${md === 'relaxed' ? L('（緩和: 1 点あたり構造緩和を 1 回）', ' (relaxed: one geometry optimization per point)') : ''}`;
     } catch (ex) {
       if (my !== estSeq) return;
       est.className = 'estimate bad';
@@ -169,7 +173,7 @@ function openGeneralScanDialog() {
   ready = true;
   updateEst();
   const m = modal({
-    title: '座標の走査',
+    title: L('座標の走査', 'Scan of a coordinate'),
     body,
     size: 'medium',
     onClose: () => picker.destroy(),
@@ -280,9 +284,9 @@ let el = {};
 let chart = null;
 
 const AXIS = {
-  bond: { name: '結合長', sym: 'R', unit: 'Å', d: 3 },
-  angle: { name: '結合角', sym: 'θ', unit: '°', d: 1 },
-  dihedral: { name: '二面角', sym: 'φ', unit: '°', d: 1 },
+  bond: { name: L('結合長', 'Bond length'), sym: 'R', unit: 'Å', d: 3 },
+  angle: { name: L('結合角', 'Bond angle'), sym: 'θ', unit: '°', d: 1 },
+  dihedral: { name: L('二面角', 'Dihedral angle'), sym: 'φ', unit: '°', d: 1 },
 };
 
 function isDiatomic(st) {
@@ -291,7 +295,7 @@ function isDiatomic(st) {
 
 export function initScan() {
   const page = document.getElementById('page-scan');
-  const empty = h('div', { class: 'empty-state', text: '「⑤ 走査」を実行すると，ここに結合長・結合角・二面角と全エネルギーの曲線が表示されます．' });
+  const empty = h('div', { class: 'empty-state', text: S.scanEmpty });
   const axisSeg = h('div', { class: 'seg seg-small' });
   const axBtns = [['abs', S.scanAxisAbs], ['min0', S.scanAxisMin0]].map(([v, l]) => {
     const b = h('button', { type: 'button', text: l });
@@ -349,7 +353,7 @@ function pickPoint(id, i) {
   if (isDiatomic(state) && scanType(f.sc) === 'bond') {
     showBondLength(pointQ(f.p));
   } else if (f.p.coords) {
-    previewGeometry(f.p.coords, { label: `走査の点 ${i + 1}: ${pointText(f.sc, f.p)}` });
+    previewGeometry(f.p.coords, { label: L(`走査の点 ${i + 1}: ${pointText(f.sc, f.p)}`, `Scan point ${i + 1}: ${pointText(f.sc, f.p)}`) });
   }
   renderShowing(state);
 }
@@ -360,7 +364,7 @@ function scanLabel(sc) {
   const lab = sc.label || sc.id;
   const extra = settingSuffix(sc.settings);
   if (!extra) return lab;
-  const k = lab.indexOf('，');
+  const k = lab.search(/，|, /); // i18n-ok: separators of the engine's labels in both languages
   return k < 0 ? lab + extra : lab.slice(0, k) + extra + lab.slice(k);
 }
 
@@ -398,7 +402,7 @@ function render(st) {
   el.legend.innerHTML = '';
   for (const x of ser) {
     const off = x.type !== type;
-    const name = h('button', { type: 'button', class: `leg${act && act.id === x.id ? ' active' : ''}`, title: off ? '別の種類の座標の曲線です．クリックするとこちらを表示します．' : '',
+    const name = h('button', { type: 'button', class: `leg${act && act.id === x.id ? ' active' : ''}`, title: off ? L('別の種類の座標の曲線です．クリックするとこちらを表示します．', 'This curve belongs to another kind of coordinate. Click to show it instead.') : '',
       html: `<i style="background:${off ? '#C5CCD3' : x.color}"></i><span${off ? ' style="color:#9AA5B1"' : ''}>${esc(x.label)}</span>` });
     name.addEventListener('click', () => { if (!x.live) { view.active = x.id; render(state); } });
     const item = h('span', { class: 'leg-item' }, name);
@@ -420,8 +424,8 @@ function render(st) {
   if (isDiatomic(st)) cur = bondLength(st.structure);
   else if (act && act.type === type && act.scan.coordinate && act.scan.q_current !== undefined && labels.size === 1) cur = act.scan.q_current;
   el.hint.textContent = isDiatomic(st) ? S.scanHint
-    : '点をクリックすると，その点の構造を 3D で表示します（「この構造を使う」で作業構造にできます）．凡例の名前をクリックすると，その曲線の結果を表示します．';
-  chart.setData(shown, { axis: view.axis, active: act ? act.id : null, rCurrent: cur, shown: shownQ(st), xLabel, currentLabel: isDiatomic(st) ? S.scanCurrentMarker : '現在の値' });
+    : L('点をクリックすると，その点の構造を 3D で表示します（「この構造を使う」で作業構造にできます）．凡例の名前をクリックすると，その曲線の結果を表示します．', 'Click a point to show its structure in 3D ("Use this structure" makes it the working structure). Click a name in the legend to show the results of that curve.');
+  chart.setData(shown, { axis: view.axis, active: act ? act.id : null, rCurrent: cur, shown: shownQ(st), xLabel, currentLabel: isDiatomic(st) ? S.scanCurrentMarker : L('現在の値', 'Current value') });
   renderFit(act && act.type === type ? act : null);
   renderShowing(st);
 }
@@ -437,10 +441,11 @@ function shownQ(st) {
 }
 
 function useButton(f, label) {
-  const b = h('button', { class: 'btn btn-small btn-primary', type: 'button', text: label || 'この構造を使う',
-    title: 'この点の構造を作業構造にします（原子は対称化しません）．エネルギー準位や振動の結果は消えます．走査の結果は残ります．' });
+  const b = h('button', { class: 'btn btn-small btn-primary', type: 'button', 'data-use': 'scan-point', text: label || L('この構造を使う', 'Use this structure'),
+    title: L('この点の構造を作業構造にします（原子は対称化しません）．エネルギー準位や振動の結果は消えます．走査の結果は残ります．', 'Makes the structure of this point the working structure (the atoms are not symmetrized). The energy level and vibration results are cleared. The scan results stay.') });
   b.disabled = jobRunning() || !f.p.coords;
-  b.addEventListener('click', () => useGeometry(f.p.coords, { label: `走査 ${f.sc.id} の点 ${f.sc.points.indexOf(f.p) + 1}（${pointText(f.sc, f.p)}）` }));
+  b.addEventListener('click', () => useGeometry(f.p.coords, { label: L(`走査 ${f.sc.id} の点 ${f.sc.points.indexOf(f.p) + 1}（${pointText(f.sc, f.p)}）`,
+    `point ${f.sc.points.indexOf(f.p) + 1} of scan ${f.sc.id} (${pointText(f.sc, f.p)})`) }));
   return b;
 }
 
@@ -452,7 +457,7 @@ function renderFit(act) {
   const f = act.fit || {};
   const sc = act.scan;
   const a = AXIS[act.type];
-  let html = `<h3><span><i class="sw" style="background:${act.color}"></i>${esc(act.fit ? S.scanFitTitle : '走査の結果')}: ${esc(act.label)}</span></h3>`;
+  let html = `<h3><span><i class="sw" style="background:${act.color}"></i>${esc(act.fit ? S.scanFitTitle : L('走査の結果', 'Scan result'))}: ${esc(act.label)}</span></h3>`;
   if (f.ok) {
     const kv = [
       [S.scanRe, `<b class="num">${esc(fmt(f.r_e, 4))} Å</b>`],
@@ -463,25 +468,27 @@ function renderFit(act) {
     html += `<div class="kv">${kv.map(([k, v]) => `<div class="k">${safeHtml(k)}</div><div class="v">${v}</div>`).join('')}</div>`;
   }
   if (act.minimum && act.fit) {
-    html += `<div class="sub" style="margin-top:4px">${esc(S.scanLowest)}: R = <span class="num">${esc(fmt(act.minimum.r, 3))} Å</span>，E = <span class="num">${esc(fmt(act.minimum.e_tot_ev, 6))} eV</span></div>`;
+    html += `<div class="sub" style="margin-top:4px">${esc(S.scanLowest)}: R = <span class="num">${esc(fmt(act.minimum.r, 3))} Å</span>${L('，', ', ')}E = <span class="num">${esc(fmt(act.minimum.e_tot_ev, 6))} eV</span></div>`;
   }
   if (!act.fit && sc) {
     const kv = [];
-    if (sc.minimum) kv.push(['最低点', `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.minimum.q, a.d))} ${esc(a.unit)}，E = ${esc(fmt(sc.minimum.e_tot_ev, 6))} eV</span>`]);
-    if (sc.maximum) kv.push(['最高点', `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.maximum.q, a.d))} ${esc(a.unit)}，E = ${esc(fmt(sc.maximum.e_tot_ev, 6))} eV</span>`]);
-    if (sc.barrier) kv.push(['最高点 − 最低点', `<b class="num">${esc(fmt(sc.barrier.kjmol, 2))} kJ/mol</b> <span class="sub num">${esc(fmt(sc.barrier.ev, 4))} eV</span>`]);
-    kv.push(['方法', sc.mode === 'relaxed' ? '緩和（ほかの座標は各点で構造緩和）' : '固定（ほかの座標はそのまま）']);
+    if (sc.minimum) kv.push([L('最低点', 'Lowest point'), `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.minimum.q, a.d))} ${esc(a.unit)}${L('，', ', ')}${energyText(sc.minimum.e_tot_ev)}</span>`]);
+    if (sc.maximum) kv.push([L('最高点', 'Highest point'), `<span class="num">${esc(a.sym)} = ${esc(fmt(sc.maximum.q, a.d))} ${esc(a.unit)}${L('，', ', ')}${energyText(sc.maximum.e_tot_ev)}</span>`]);
+    if (sc.barrier) kv.push([L('最高点 − 最低点', 'Highest − lowest point'), `<b class="num">${esc(fmt(sc.barrier.kjmol, 2))} kJ/mol</b> <span class="sub num">${esc(fmt(sc.barrier.ev, 4))} eV</span>`]);
+    kv.push([L('方法', 'Method'), sc.mode === 'relaxed' ? L('緩和（ほかの座標は各点で構造緩和）', 'relaxed (the other coordinates are optimized at each point)') : L('固定（ほかの座標はそのまま）', 'rigid (the other coordinates do not change)')]);
     html += `<div class="kv">${kv.map(([k, v]) => `<div class="k">${safeHtml(k)}</div><div class="v">${v}</div>`).join('')}</div>`;
-    if (sc.barrier && !sc.barrier.max_inside) html += '<div class="banner banner-info" style="margin-top:6px">最高点が走査範囲の端にあります．山の頂上は範囲の外にあるかもしれません．</div>';
-    if (sc.mode === 'rigid' && sc.barrier) html += '<div class="sub" style="margin-top:4px">固定の走査ではほかの座標がゆるまないので，山は実際より高めに出ます．</div>';
+    if (sc.barrier && !sc.barrier.max_inside) html += `<div class="banner banner-info" style="margin-top:6px">${L('最高点が走査範囲の端にあります．山の頂上は範囲の外にあるかもしれません．',
+      'The highest point is at the edge of the scanned range. The top of the barrier may lie outside the range.')}</div>`;
+    if (sc.mode === 'rigid' && sc.barrier) html += `<div class="sub" style="margin-top:4px">${L('固定の走査ではほかの座標がゆるまないので，山は実際より高めに出ます．',
+      'In a rigid scan the other coordinates do not relax, so the barrier comes out higher than it really is.')}</div>`;
   }
   if (f.note) html += `<div class="banner ${f.ok ? 'banner-info' : 'banner-warn'}" style="margin-top:6px">${esc(f.note)}</div>`;
-  if (act.points.some((p) => p.converged === false)) html += `<div class="sub" style="margin-top:4px">${esc(act.fit ? S.scanNotConverged : '白抜きの点は SCF または構造緩和が収束していません（最低点・最高点には使いません）．')}</div>`;
+  if (act.points.some((p) => p.converged === false)) html += `<div class="sub" style="margin-top:4px">${esc(act.fit ? S.scanNotConverged : L('白抜きの点は SCF または構造緩和が収束していません（最低点・最高点には使いません）．', 'At the open points the SCF or the geometry optimization did not converge (they are not used for the lowest and highest points).'))}</div>`;
   el.fit.innerHTML = html;
   if (!act.fit && sc && sc.maximum && sc.points[sc.maximum.index] && sc.points[sc.maximum.index].coords) {
     const row = h('div', { class: 'rx-buttons' },
-      useButton({ sc, p: sc.points[sc.maximum.index] }, '最高点の構造を使う'),
-      h('span', { class: 'sub', text: sc.mode === 'relaxed' ? '緩和走査の最高点は，遷移状態の探索のよい出発点です．' : '' }));
+      useButton({ sc, p: sc.points[sc.maximum.index] }, L('最高点の構造を使う', 'Use the highest point')),
+      h('span', { class: 'sub', text: sc.mode === 'relaxed' ? L('緩和走査の最高点は，遷移状態の探索のよい出発点です．', 'The highest point of a relaxed scan is a good starting point for the transition-state search.') : '' }));
     el.fit.append(row);
   }
   el.fit.hidden = false;
@@ -505,7 +512,7 @@ function renderShowing(st) {
     el.showing.hidden = false;
     const back = h('button', { class: 'btn btn-small', type: 'button', text: S.scanBackToStructure });
     back.addEventListener('click', () => { previewGeometry(null); view.picked = null; renderShowing(state); });
-    el.showing.append(h('span', { text: `表示中: ${pointText(f.sc, f.p)}，E = ${fmt(f.p.e_tot_ev, 6)} eV` }), back, useButton(f));
+    el.showing.append(h('span', { text: L(`表示中: ${pointText(f.sc, f.p)}，E = ${fmt(f.p.e_tot_ev, 6)} eV`, `Showing: ${pointText(f.sc, f.p)}, E = ${fmt(f.p.e_tot_ev, 6)} eV`) }), back, useButton(f));
   } else {
     el.showing.hidden = true;
     f = null;
@@ -578,13 +585,15 @@ class ScanChart {
     [e0, e1] = safeRange(e0, e1, 1, [0, 1]);
     const rp = (r1 - r0) * 0.04;
     const ep = (e1 - e0) * 0.08;
-    r0 -= rp; r1 += rp; e0 -= ep; e1 += ep;
+    r0 -= rp; r1 += rp; e0 -= EN ? ep * 1.9 : ep; e1 += ep;   // English: room for the longer label under the lowest point
     const X = (r) => g.l + ((r - r0) / (r1 - r0)) * pw;
     const Y = (e) => g.t + (1 - (e - e0) / (e1 - e0)) * ph;
     const xt = niceTicks(r0, r1, Math.max(3, Math.round(pw / 70)));
     const yt = niceTicks(e0, e1, Math.max(3, Math.round(ph / 50)));
     const xd = Math.max(0, Math.min(3, -Math.floor(Math.log10(xt.step) + 1e-9)));
     const yd = Math.max(0, Math.min(4, -Math.floor(Math.log10(yt.step) + 1e-9)));
+    // The English point labels are longer than the Japanese ones: keep them inside the plot.
+    const labelX = (r) => (EN ? Math.max(g.l + 42, Math.min(g.l + pw - 42, X(r))) : X(r));
     let s = `<defs><clipPath id="scan-clip"><rect x="${g.l}" y="${g.t - 6}" width="${pw}" height="${ph + 12}"/></clipPath></defs>`;
     for (const v of xt.ticks) {
       const x = X(v);
@@ -606,7 +615,8 @@ class ScanChart {
     if (typeof rc === 'number') {
       const x = X(rc);
       s += `<line x1="${x}" x2="${x}" y1="${g.t}" y2="${g.t + ph}" stroke="#04813F" stroke-width="1.3" stroke-dasharray="5 4"/>`;
-      s += `<text x="${x + 4}" y="${g.t + 12}" font-size="11.5" font-weight="700" fill="#04813F">${esc(this.o.currentLabel || S.scanCurrentMarker)}</text>`;
+      const flip = EN && x + 100 > g.l + pw;
+      s += `<text x="${flip ? x - 4 : x + 4}" y="${g.t + 12}"${flip ? ' text-anchor="end"' : ''} font-size="11.5" font-weight="700" fill="#04813F">${esc(this.o.currentLabel || S.scanCurrentMarker)}</text>`;
     }
     const shown = this.o.shown;
     if (typeof shown === 'number') {
@@ -626,17 +636,17 @@ class ScanChart {
           ? `<circle cx="${cx}" cy="${cy}" r="${act ? 4 : 3.2}" fill="${x.color}"/>`
           : `<circle cx="${cx}" cy="${cy}" r="${act ? 4 : 3.4}" fill="#ffffff" stroke="${x.color}" stroke-width="1.6"/>`;
         const a = AXIS[x.type || 'bond'];
-        s += `<circle class="hit" cx="${cx}" cy="${cy}" r="8" fill="transparent" data-r="${p.r}" data-id="${esc(x.id)}" data-i="${p.i}" style="cursor:pointer"><title>${esc(a.sym)} = ${esc(fmt(p.r, a.d))} ${esc(a.unit)}，E = ${esc(fmt(p.p.e_tot_ev, 6))} eV</title></circle>`;
+        s += `<circle class="hit" cx="${cx}" cy="${cy}" r="8" fill="transparent" data-r="${p.r}" data-id="${esc(x.id)}" data-i="${p.i}" style="cursor:pointer"><title>${esc(a.sym)} = ${esc(fmt(p.r, a.d))} ${esc(a.unit)}${L('，', ', ')}E = ${esc(fmt(p.p.e_tot_ev, 6))} eV</title></circle>`;
       }
       const mins = x.minimum && !x.live ? pts.find((p) => Math.abs(p.r - pointQ(x.minimum)) < 1e-9 && p.conv) : null;
       if (mins) {
         s += `<circle cx="${X(mins.r).toFixed(1)}" cy="${Y(mins.e).toFixed(1)}" r="8" fill="none" stroke="${x.color}" stroke-width="2"/>`;
-        if (act) s += `<text x="${X(mins.r).toFixed(1)}" y="${(Y(mins.e) + 22).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">${esc(S.scanLowest)}</text>`;
+        if (act) s += `<text x="${labelX(mins.r).toFixed(1)}" y="${(Y(mins.e) + 22).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">${esc(S.scanLowest)}</text>`;
       }
       const mx = x.scan && x.scan.maximum && !x.live && !x.fit ? pts.find((p) => p.i === x.scan.maximum.index) : null;
       if (mx && act) {
         s += `<rect x="${(X(mx.r) - 7).toFixed(1)}" y="${(Y(mx.e) - 7).toFixed(1)}" width="14" height="14" fill="none" stroke="${x.color}" stroke-width="2"/>`;
-        s += `<text x="${X(mx.r).toFixed(1)}" y="${(Y(mx.e) - 12).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">最高点</text>`;
+        s += `<text x="${labelX(mx.r).toFixed(1)}" y="${(Y(mx.e) - 12).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${x.color}">${L('最高点', 'Highest point')}</text>`;
       }
       if (act && x.fit && x.fit.ok && typeof x.fit.r_e === 'number') {
         const base = rel ? (good.length ? Math.min(...x.points.filter((p) => p.converged !== false).map((p) => p.e_tot_ev)) : 0) : 0;

@@ -1,6 +1,7 @@
-"""User settings that survive a restart (for now: the results folder).
+"""User settings that survive a restart: the results folder and the language.
 
-The file is UTF-8 JSON, ``{"version": 1, "workspace": "/path/to/folder"}``.
+The file is UTF-8 JSON, ``{"version": 1, "workspace": "/path/to/folder",
+"language": "en"}`` (each key only when the user chose it; ``language``: orbitus/i18n.py).
 Location: ``$ORBITUS_SETTINGS`` (a file path; tests and the self-test) if set,
 otherwise
 
@@ -30,6 +31,8 @@ import os
 import sys
 import tempfile
 
+from .i18n import tr
+
 ENV_SETTINGS = "ORBITUS_SETTINGS"
 ENV_WORKSPACE = "ORBITUS_WORKSPACE"
 APP_DIR = "OrbiTUS"
@@ -38,7 +41,7 @@ VERSION = 1
 
 
 class WorkspaceError(ValueError):
-    """A folder that cannot be used as the results folder (Japanese ``message``)."""
+    """A folder that cannot be used as the results folder (``message`` in the current language)."""
 
     def __init__(self, code, message, detail=""):
         super().__init__(message)
@@ -141,37 +144,44 @@ def validate_folder(path, windows=None):
     """Check a folder for the results; create it. Returns the absolute path.
 
     Raises WorkspaceError (code ``bad_path``, ``not_a_folder``,
-    ``cannot_create`` or ``not_writable``) with a Japanese message.
+    ``cannot_create`` or ``not_writable``) with a message in the current language.
     """
     if windows is None:
         windows = sys.platform == "win32"
     if not isinstance(path, str) or not path.strip():
-        raise WorkspaceError("bad_path", "保存先のフォルダを入力してください．")
+        raise WorkspaceError("bad_path", tr("保存先のフォルダを入力してください．", "Enter a folder for the results."))
     p = path.strip()
     if len(p) >= 2 and p[0] == p[-1] == '"':      # Windows「パスのコピー」adds quotes
         p = p[1:-1].strip()
     if "\x00" in p:
-        raise WorkspaceError("bad_path", "フォルダの名前に使えない文字が入っています．")
+        raise WorkspaceError("bad_path", tr("フォルダの名前に使えない文字が入っています．",
+                                            "The folder name contains a character that is not allowed."))
     p = os.path.expanduser(p)
     if not _is_absolute(p, windows):
-        example = "C:\\Users\\名前\\OrbiTUS" if windows else "/Users/名前/OrbiTUS"
+        name = tr("名前", "name")
+        example = f"C:\\Users\\{name}\\OrbiTUS" if windows else f"/Users/{name}/OrbiTUS"
         raise WorkspaceError("bad_path",
-                             f"「{path.strip()}」はフォルダの場所の全体（絶対パス）ではありません．"
-                             f"{example} のように，最初から書いてください．")
+                             tr(f"「{path.strip()}」はフォルダの場所の全体（絶対パス）ではありません．"
+                                f"{example} のように，最初から書いてください．",
+                                f'"{path.strip()}" is not the full location (absolute path) of a folder. '
+                                f"Write it from the beginning, for example {example}."))
     p = os.path.normpath(os.path.abspath(p))
     if os.path.exists(p) and not os.path.isdir(p):
-        raise WorkspaceError("not_a_folder", f"{p} はフォルダではなくファイルです．フォルダを指定してください．")
+        raise WorkspaceError("not_a_folder", tr(f"{p} はフォルダではなくファイルです．フォルダを指定してください．",
+                                                f"{p} is a file, not a folder. Choose a folder."))
     try:
         os.makedirs(p, exist_ok=True)
     except OSError as exc:
-        raise WorkspaceError("cannot_create", f"フォルダ {p} を作れません（{_reason(exc)}）．",
+        raise WorkspaceError("cannot_create", tr(f"フォルダ {p} を作れません（{_reason(exc)}）．",
+                                                 f"The folder {p} cannot be created ({_reason(exc)})."),
                              f"{type(exc).__name__}: {exc}")
     if not os.path.isdir(p):
-        raise WorkspaceError("cannot_create", f"フォルダ {p} を作れません．")
+        raise WorkspaceError("cannot_create", tr(f"フォルダ {p} を作れません．", f"The folder {p} cannot be created."))
     try:
         check_writable(p)
     except OSError as exc:
-        raise WorkspaceError("not_writable", f"フォルダ {p} に書き込めません（{_reason(exc)}）．",
+        raise WorkspaceError("not_writable", tr(f"フォルダ {p} に書き込めません（{_reason(exc)}）．",
+                                                f"The folder {p} is not writable ({_reason(exc)})."),
                              f"{type(exc).__name__}: {exc}")
     return p
 
@@ -188,7 +198,7 @@ def resolve_workspace(explicit=None, path=None, environ=None):
     """Decide the results folder at start-up.
 
     Returns a dict: ``root``, ``source`` ("override" | "settings" | "default"),
-    ``locked`` (bool), ``warning`` (Japanese text or None), ``saved`` (the folder
+    ``locked`` (bool), ``warning`` (text or None), ``saved`` (the folder
     in the settings file, or None).
     """
     env = os.environ if environ is None else environ
@@ -204,6 +214,8 @@ def resolve_workspace(explicit=None, path=None, environ=None):
             root = validate_folder(saved)
             return {"root": root, "source": "settings", "locked": False, "warning": None, "saved": saved}
         except WorkspaceError as e:
-            warning = f"保存先 {saved} が使えないため，既定の {default} に保存します．{e.message}"
+            warning = tr(f"保存先 {saved} が使えないため，既定の {default} に保存します．{e.message}",
+                         f"The results folder {saved} cannot be used, so results are saved in the default folder "
+                         f"{default}. {e.message}")
             return {"root": default, "source": "default", "locked": False, "warning": warning, "saved": saved}
     return {"root": default, "source": "default", "locked": False, "warning": None, "saved": None}

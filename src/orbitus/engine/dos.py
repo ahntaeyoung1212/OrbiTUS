@@ -34,6 +34,8 @@ import json
 
 import numpy as np
 
+from ..i18n import tr
+
 HARTREE_TO_EV = 27.211386245988
 L_ORDER = "spdfghi"
 DEFAULTS = {"sigma_ev": 0.3, "points": 2000, "align": "absolute"}
@@ -122,7 +124,7 @@ def dos_data(arrays, scf, projection="lowdin"):
     """The ``GET /api/dos`` object for the current ScfResult."""
     projection = (projection or "lowdin").lower()
     if projection not in ("lowdin", "mulliken"):
-        raise DosError("bad_options", "projection は lowdin か mulliken です．")
+        raise DosError("bad_options", tr("projection は lowdin か mulliken です．", "projection must be lowdin or mulliken."))
     S = np.asarray(arrays["ovlp"], float)
     channels = list(arrays["channels"])
     groups = _groups(arrays)
@@ -180,19 +182,23 @@ def check_curve_options(sigma_ev=None, points=None, align=None, e_min=None, e_ma
         e_min = None if e_min is None else float(e_min)
         e_max = None if e_max is None else float(e_max)
     except (TypeError, ValueError):
-        raise DosError("bad_options", "sigma_ev，points，e_min，e_max は数値で指定してください．")
+        raise DosError("bad_options", tr("sigma_ev，points，e_min，e_max は数値で指定してください．",
+                                         "sigma_ev, points, e_min and e_max must be numbers."))
     align = str(align or DEFAULTS["align"]).lower()
     if not (np.isfinite(sigma) and 0.005 <= sigma <= 10.0):
-        raise DosError("bad_options", "ガウス関数の幅 σ は 0.005 から 10 eV の間にしてください．")
+        raise DosError("bad_options", tr("ガウス関数の幅 σ は 0.005 から 10 eV の間にしてください．",
+                                         "The width σ of the Gaussian functions must be between 0.005 and 10 eV."))
     if not 50 <= npts <= 20000:
-        raise DosError("bad_options", "点の数（points）は 50 から 20000 の間にしてください．")
+        raise DosError("bad_options", tr("点の数（points）は 50 から 20000 の間にしてください．",
+                                         "The number of points (points) must be between 50 and 20000."))
     if align not in ("absolute", "homo"):
-        raise DosError("bad_options", "align は absolute か homo です．")
+        raise DosError("bad_options", tr("align は absolute か homo です．", "align must be absolute or homo."))
     for v in (e_min, e_max):
         if v is not None and not np.isfinite(v):
-            raise DosError("bad_options", "エネルギーの範囲が正しくありません．")
+            raise DosError("bad_options", tr("エネルギーの範囲が正しくありません．", "The energy range is not valid."))
     if e_min is not None and e_max is not None and e_min >= e_max:
-        raise DosError("bad_options", "エネルギーの範囲は 最小 < 最大 にしてください．")
+        raise DosError("bad_options", tr("エネルギーの範囲は 最小 < 最大 にしてください．",
+                                         "The energy range must satisfy minimum < maximum."))
     return sigma, npts, align, e_min, e_max
 
 
@@ -212,13 +218,16 @@ def curves(data, sigma_ev=None, points=None, align=None, e_min=None, e_max=None,
     if pair is not None and pair != "":
         keys = [p["key"] for p in data["pairs"]]
         if pair not in keys:
-            raise DosError("bad_options", f"元素の組「{pair}」はこの分子にはありません（{', '.join(keys) or 'なし'}）．")
+            raise DosError("bad_options", tr(f"元素の組「{pair}」はこの分子にはありません（{', '.join(keys) or 'なし'}）．",
+                                             f"This molecule has no pair of elements '{pair}' "
+                                             f"(available: {', '.join(keys) or 'none'})."))
     else:
         pair = None
     shift = 0.0
     if align == "homo":
         if data.get("homo_ev") is None:
-            raise DosError("bad_options", "HOMO がないので HOMO にそろえられません．")
+            raise DosError("bad_options", tr("HOMO がないので HOMO にそろえられません．",
+                                             "There is no HOMO, so the energies cannot be aligned to it."))
         shift = float(data["homo_ev"])
     chans = data["channels"]
     energies = {ch: np.asarray(data["orbitals"][ch]["energy_ev"], float) - shift for ch in chans}
@@ -227,7 +236,8 @@ def curves(data, sigma_ev=None, points=None, align=None, e_min=None, e_max=None,
     lo = float(allE.min() - pad) if e_min is None else e_min
     hi = float(allE.max() + pad) if e_max is None else e_max
     if lo >= hi:
-        raise DosError("bad_options", "エネルギーの範囲は 最小 < 最大 にしてください．")
+        raise DosError("bad_options", tr("エネルギーの範囲は 最小 < 最大 にしてください．",
+                                         "The energy range must satisfy minimum < maximum."))
     grid = np.linspace(lo, hi, npts)
     n = float(data["states_per_orbital"])
     unrestricted = chans != ["restricted"]

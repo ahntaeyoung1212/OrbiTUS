@@ -7,7 +7,7 @@
 // - result tab 「CASSCF」: energies, natural orbitals with occupation numbers (Chart + table, 3D through
 //   showCustomCube), leading configurations, states of a state-averaged run, figure and CSV.
 // Pure selection logic: ../casscf-select.js (node test tests/casscf_select_check.mjs).
-import { S, t } from '../strings.js';
+import { S, t, L } from '../strings.js';
 import { h, esc, fmt, labelHtml, HA_EV } from '../format.js';
 import { api } from '../api.js';
 import { state, on, set, staleReason, jobRunning } from '../store.js';
@@ -28,71 +28,140 @@ import {
 // self-test steps: ./casscf-selftest.js, loaded by index.js after this module (guarded)
 
 registerStrings({
-  casTab: 'CASSCF',
-  casAct: 'CASSCF（活性空間を選ぶ）',
-  casActDesc: 'エネルギー準位図で活性空間の軌道を選び，いくつかの電子配置を混ぜた波動関数（多配置）を計算します．',
-  casKind: 'CASSCF',
-  casNeedsScf: '先に ① エネルギー準位を計算してください．',
-  casScfStale: '① の結果が今の構造・設定と合いません．① を計算し直してください．',
-  casNeedsHf: '理論を「HF」にして ① を計算してください（CASSCF は HF の軌道から始めます）．',
-  casNeedsRestricted: '計算方法を「制限」（開殻なら「制限開殻」）にして ① を計算してください．',
-  casPickTitle: '活性空間を選ぶ',
-  casPickHelp: '準位の線をクリックすると，その準位の軌道（縮退していれば全部）を活性空間に出し入れします．右の ○ で軌道の形を 3D で見られます．',
-  casShowShape: '形を見る',
-  casPresetNarrow: 'HOMO−1 〜 LUMO+1',
-  casPresetWide: 'HOMO−2 〜 LUMO+2',
-  casPresetPi: 'π 軌道',
-  casPresetPiTitle: '分子面に対して反対称な軌道（π 軌道）を全部選びます．',
-  casClearSel: '選択を消す',
-  casOptCasci: '軌道は最適化しない（CASCI）',
-  casOptSpin: 'スピン 2S',
-  casOptRoots: '状態の数',
-  casRootsNote: '1 = 基底状態だけ．2〜4 にすると，基底状態と励起状態を平均した軌道で一緒に計算します（状態平均）．',
-  casRootsNoteCasci: '1 = 基底状態だけ．2〜4 にすると，① の軌道のまま基底状態と励起状態をいくつか計算します（平均はしません）．',
-  casCrowdTitle: '重なって見える準位',
-  casCrowdHelp: 'エネルギーがほとんど同じ準位です．チェックで活性空間に出し入れし，「形を見る」で軌道を 3D 表示します．',
-  casCrowdClose: '閉じる',
-  casRun: '実行',
-  casCancel: 'キャンセル',
-  casDet: '行列式 {n} 個',
-  casTime: '{cls}（{time}）',
-  casTimeClass: { light: 'すぐに終わります', medium: '少し時間がかかります', heavy: 'かなり時間がかかります' },
-  casEstimating: '時間を見積もり中…',
-  casHeavyTitle: '時間のかかる計算です',
-  casHeavyBody: '{what} は {time} ほどかかりそうです．活性空間を小さくすると速くなります．実行しますか？',
-  casHeavyOk: '実行する',
-  casPlot: 'CASSCF のエネルギー（マクロ反復）',
-  casEmpty: '「発展」の「⑨ CASSCF」で活性空間を選んで計算すると，ここに結果が出ます．',
-  casStaleStructure: 'この結果は前の構造のものです．',
-  casStaleSettings: 'この結果は今と違う設定（基底・電荷・スピンなど）のものです．',
-  casMethod: '方法',
-  casEnergy: '全エネルギー',
-  casEnergyHf: 'HF のエネルギー',
-  casDiff: '差 E(CAS) − E(HF)',
-  casDiffNote: 'この差は，選んだ活性空間の中でいくつかの電子配置が混ざること（静的相関）による安定化です．活性空間の外の電子の相関（動的相関）は含まないので，電子相関エネルギー全体ではありません．',
-  casDiffNoteCasci: 'CASCI では軌道は ① の HF のままで，活性空間の中の電子配置だけを混ぜています．',
-  casSpin: '⟨S²⟩，2S',
-  casDetRow: '行列式の数',
-  casIters: 'マクロ反復',
-  casNatTitle: '活性空間の自然軌道と占有数',
-  casNatNote: '自然軌道は，CAS の波動関数の電子密度を対角化した軌道です．占有数は 0〜2 の値です．1 つの電子配置なら，閉殻の軌道は 2 か 0，不対電子の軌道は 1 になります．そこから離れた軌道があるほど，1 つの電子配置では表せない（多配置性の強い）状態です．軌道をクリックすると 3D で形を表示します．',
-  casColNo: 'MO',
-  casColLabel: 'ラベル',
-  casColOcc: '占有数',
-  casConfTitle: '主な電子配置',
-  casConfNote: '活性空間の自然軌道（左から占有数の大きい順）への電子の入れ方．2 = 電子 2 個，↑↓ = 1 個（α / β），0 = 空．重み 1 % 以上を表示しています．',
-  casConfWeight: '重み',
-  casConfSum: '表の配置の重みの合計 {w} %',
-  casStatesTitle: '状態',
-  casColState: '状態',
-  casColExc: '励起エネルギー (eV)',
-  casColMain: '主な配置',
-  casSaveCsv: 'CSV を保存',
-  casRedo: '活性空間を選び直す',
-  casNoTitle: '自然軌道 {label}（占有数 {occ}）',
-  casConverged: '収束',
-  casNotConverged: '未収束',
-  casSecondsShort: '{s} 秒',
+  ja: {
+    casTab: 'CASSCF',
+    casAct: 'CASSCF（活性空間を選ぶ）',
+    casActDesc: 'エネルギー準位図で活性空間の軌道を選び，いくつかの電子配置を混ぜた波動関数（多配置）を計算します．',
+    casKind: 'CASSCF',
+    casNeedsScf: '先に ① エネルギー準位を計算してください．',
+    casScfStale: '① の結果が今の構造・設定と合いません．① を計算し直してください．',
+    casNeedsHf: '理論を「HF」にして ① を計算してください（CASSCF は HF の軌道から始めます）．',
+    casNeedsRestricted: '計算方法を「制限」（開殻なら「制限開殻」）にして ① を計算してください．',
+    casPickTitle: '活性空間を選ぶ',
+    casPickHelp: '準位の線をクリックすると，その準位の軌道（縮退していれば全部）を活性空間に出し入れします．右の ○ で軌道の形を 3D で見られます．',
+    casShowShape: '形を見る',
+    casPresetNarrow: 'HOMO−1 〜 LUMO+1',
+    casPresetWide: 'HOMO−2 〜 LUMO+2',
+    casPresetPi: 'π 軌道',
+    casPresetPiTitle: '分子面に対して反対称な軌道（π 軌道）を全部選びます．',
+    casClearSel: '選択を消す',
+    casOptCasci: '軌道は最適化しない（CASCI）',
+    casOptSpin: 'スピン 2S',
+    casOptRoots: '状態の数',
+    casRootsNote: '1 = 基底状態だけ．2〜4 にすると，基底状態と励起状態を平均した軌道で一緒に計算します（状態平均）．',
+    casRootsNoteCasci: '1 = 基底状態だけ．2〜4 にすると，① の軌道のまま基底状態と励起状態をいくつか計算します（平均はしません）．',
+    casCrowdTitle: '重なって見える準位',
+    casCrowdHelp: 'エネルギーがほとんど同じ準位です．チェックで活性空間に出し入れし，「形を見る」で軌道を 3D 表示します．',
+    casCrowdClose: '閉じる',
+    casRun: '実行',
+    casCancel: 'キャンセル',
+    casDet: '行列式 {n} 個',
+    casTime: '{cls}（{time}）',
+    casTimeClass: { light: 'すぐに終わります', medium: '少し時間がかかります', heavy: 'かなり時間がかかります' },
+    casEstimating: '時間を見積もり中…',
+    casHeavyTitle: '時間のかかる計算です',
+    casHeavyBody: '{what} は {time} ほどかかりそうです．活性空間を小さくすると速くなります．実行しますか？',
+    casHeavyOk: '実行する',
+    casPlot: 'CASSCF のエネルギー（マクロ反復）',
+    casEmpty: '「発展」の「⑨ CASSCF」で活性空間を選んで計算すると，ここに結果が出ます．',
+    casStaleStructure: 'この結果は前の構造のものです．',
+    casStaleSettings: 'この結果は今と違う設定（基底・電荷・スピンなど）のものです．',
+    casMethod: '方法',
+    casEnergy: '全エネルギー',
+    casEnergyHf: 'HF のエネルギー',
+    casDiff: '差 E(CAS) − E(HF)',
+    casDiffNote: 'この差は，選んだ活性空間の中でいくつかの電子配置が混ざること（静的相関）による安定化です．活性空間の中だけでは表せない電子相関（動的相関）は含まないので，電子相関エネルギー全体ではありません．',
+    casDiffNoteCasci: 'CASCI では軌道は ① の HF のままで，活性空間の中の電子配置だけを混ぜています．',
+    casSpin: '⟨S²⟩，2S',
+    casDetRow: '行列式の数',
+    casIters: 'マクロ反復',
+    casNatTitle: '活性空間の自然軌道と占有数',
+    casNatNote: '自然軌道は，CAS の波動関数の 1 電子密度行列を対角化した軌道です．占有数は 0〜2 の値です．1 つの電子配置なら，閉殻の軌道は 2 か 0，不対電子の軌道は 1 になります．そこから離れた軌道があるほど，1 つの電子配置では表せない（多配置性の強い）状態です．軌道をクリックすると 3D で形を表示します．',
+    casColNo: 'MO',
+    casColLabel: 'ラベル',
+    casColOcc: '占有数',
+    casConfTitle: '主な電子配置',
+    casConfNote: '活性空間の自然軌道（左から占有数の大きい順）への電子の入れ方．2 = 電子 2 個，↑↓ = 1 個（α / β），0 = 空．重み 1 % 以上を表示しています．',
+    casConfWeight: '重み',
+    casConfSum: '表の配置の重みの合計 {w} %',
+    casStatesTitle: '状態',
+    casColState: '状態',
+    casColExc: '励起エネルギー (eV)',
+    casColMain: '主な配置',
+    casSaveCsv: 'CSV を保存',
+    casRedo: '活性空間を選び直す',
+    casNoTitle: '自然軌道 {label}（占有数 {occ}）',
+    casConverged: '収束',
+    casNotConverged: '未収束',
+    casSecondsShort: '{s} 秒',
+  },
+  en: {
+    casTab: 'CASSCF',
+    casAct: 'CASSCF (choose the active space)',
+    casActDesc: 'Choose the orbitals of the active space on the energy level diagram and calculate a wavefunction that mixes several configurations (multiconfigurational).',
+    casKind: 'CASSCF',
+    casNeedsScf: 'Run ① Calculate energy levels first.',
+    casScfStale: 'The result of ① does not match the current structure and settings. Run ① again.',
+    casNeedsHf: 'Set the theory to "HF" and run ① (CASSCF starts from HF orbitals).',
+    casNeedsRestricted: 'Set the method to "Restricted (RHF / RKS)" ("Restr. open-shell (ROHF/ROKS)" for an open-shell molecule) and run ①.',
+    casPickTitle: 'Choose the active space',
+    casPickHelp: 'Click a level line to add its orbital (all orbitals of a degenerate level) to the active space or to remove it. The ○ on the right shows the shape of the orbital in 3D.',
+    casShowShape: 'Show shape',
+    casPresetNarrow: 'HOMO−1 to LUMO+1',
+    casPresetWide: 'HOMO−2 to LUMO+2',
+    casPresetPi: 'π orbitals',
+    casPresetPiTitle: 'Chooses all orbitals that are antisymmetric with respect to the molecular plane (π orbitals).',
+    casClearSel: 'Clear',
+    casOptCasci: 'Do not optimize the orbitals (CASCI)',
+    casOptSpin: 'Spin 2S',
+    casOptRoots: 'Number of states',
+    casRootsNote: '1 = ground state only. With 2 to 4, the ground state and excited states are calculated together with orbitals optimized for their average (state averaging).',
+    casRootsNoteCasci: '1 = ground state only. With 2 to 4, the ground state and some excited states are calculated with the orbitals of ① as they are (no averaging).',
+    casCrowdTitle: 'Overlapping levels',
+    casCrowdHelp: 'These levels have almost the same energy. Use the check boxes to add them to the active space or remove them, and "Show shape" to see an orbital in 3D.',
+    casCrowdClose: 'Close',
+    casRun: 'Run',
+    casCancel: 'Cancel',
+    casDet: '{n} {n|determinant|determinants}',
+    casTime: '{cls} ({time})',
+    casTimeClass: { light: 'finishes quickly', medium: 'takes a little time', heavy: 'takes a long time' },
+    casEstimating: 'estimating the time…',
+    casHeavyTitle: 'This calculation takes time',
+    casHeavyBody: '{what} will probably take {time}. A smaller active space is faster. Run it?',
+    casHeavyOk: 'Run',
+    casPlot: 'CASSCF energy (macro iterations)',
+    casEmpty: 'Choose an active space with "⑨ CASSCF" under "Advanced" and run the calculation to show the result here.',
+    casStaleStructure: 'This result belongs to the previous structure.',
+    casStaleSettings: 'This result was calculated with settings (basis set, charge, spin, …) different from the present ones.',
+    casMethod: 'Method',
+    casEnergy: 'Total energy',
+    casEnergyHf: 'HF energy',
+    casDiff: 'Difference E(CAS) − E(HF)',
+    casDiffNote: 'This difference is the stabilization from mixing several configurations inside the chosen active space (static correlation). Correlation beyond the active space (dynamic correlation) is not included, so it is not the whole electron correlation energy.',
+    casDiffNoteCasci: 'CASCI keeps the HF orbitals of ① and mixes only the configurations inside the active space.',
+    casSpin: '⟨S²⟩, 2S',
+    casDetRow: 'Number of determinants',
+    casIters: 'macro iterations',
+    casNatTitle: 'Natural orbitals of the active space and their occupation numbers',
+    casNatNote: 'Natural orbitals are the orbitals that diagonalize the one-electron density matrix of the CAS wavefunction. Occupation numbers lie between 0 and 2. In a single configuration a closed-shell orbital has 2 or 0 and the orbital of an unpaired electron has 1. The more the orbitals deviate from these values, the less a single configuration can describe the state (stronger multiconfigurational character). Click an orbital to show its shape in 3D.',
+    casColNo: 'MO',
+    casColLabel: 'Label',
+    casColOcc: 'Occupation',
+    casConfTitle: 'Main configurations',
+    casConfNote: 'How the electrons fill the natural orbitals of the active space (from the left in order of decreasing occupation number). 2 = two electrons, ↑↓ = one electron (α / β), 0 = empty. Configurations with a weight of 1 % or more are shown.',
+    casConfWeight: 'Weight',
+    casConfSum: 'Sum of the weights in the table: {w} %',
+    casStatesTitle: 'States',
+    casColState: 'State',
+    casColExc: 'Excitation energy (eV)',
+    casColMain: 'Main configuration',
+    casSaveCsv: 'Save CSV',
+    casRedo: 'Choose again',
+    casNoTitle: 'Natural orbital {label} (occupation number {occ})',
+    casConverged: 'Converged',
+    casNotConverged: 'Not converged',
+    casSecondsShort: '{s} s',
+  },
 });
 registerCss('css/casscf.css');
 registerResult('casscf', null);
@@ -166,7 +235,7 @@ function buildBar() {
   const bNarrow = h('button', { class: 'btn btn-small', type: 'button', text: S.casPresetNarrow });
   const bWide = h('button', { class: 'btn btn-small', type: 'button', text: S.casPresetWide });
   const bPi = h('button', { class: 'btn btn-small', type: 'button', text: S.casPresetPi, title: S.casPresetPiTitle, hidden: true });
-  const bClear = h('button', { class: 'btn btn-small btn-ghost', type: 'button', text: S.casClearSel });
+  const bClear = h('button', { class: 'btn btn-small btn-ghost', type: 'button', text: S.casClearSel, 'data-act': 'clear' });
   bNarrow.addEventListener('click', () => setSelection(presetRange(pick.levels, 1, 1)));
   const rootsLabel = h('label', { class: 'cas-inline', title: S.casRootsNote }, h('span', { text: S.casOptRoots }));
   bWide.addEventListener('click', () => setSelection(presetRange(pick.levels, 2, 2)));
@@ -328,7 +397,8 @@ function updatePick() {
   e.selRoots.value = String(pick.nroots);
   e.rootsLabel.title = pick.casci ? S.casRootsNoteCasci : S.casRootsNote;
   e.bPi.hidden = !(pick.space && pick.space.pi && pick.space.pi.length);
-  const head = `<span class="cas-big">活性空間 ${esc(casText(sp.nel, sp.ncas))}</span>`;
+  Object.assign(e.status.dataset, { nel: sp.nel, ncas: sp.ncas, ndet: sp.ndet }); // for the self-test
+  const head = `<span class="cas-big">${L('活性空間 ', 'Active space ')}${esc(casText(sp.nel, sp.ncas))}</span>`;
   if (sp.ok) {
     let timeTxt = S.casEstimating;
     const est = pick.est;
@@ -459,7 +529,7 @@ function initTab(page) {
     natNote, h('div', { class: 'tbl-scroll' }, natTable), confTitle, confNote, h('div', { class: 'tbl-scroll' }, confTable), confSum, statesBox);
   page.append(empty, content);
   chart = new Chart(chartBox, {
-    xLabel: '自然軌道', yLabel: '占有数',
+    xLabel: L('自然軌道', 'Natural orbital'), yLabel: L('占有数', 'Occupation number'),
     onPick: (id, i) => { if (id === 'occ') showNatural(i); },
   });
   R = { empty, content, stale, warn, note, summary, diffNote, interp, natTable, confTable, confSum, statesBox, statesTable };
@@ -502,11 +572,11 @@ function render(st) {
     [`${S.casEnergy} (${methodText(res)})`, `<span class="big num">${ev(res.e_cas_ev, 6)}</span><br><span class="sub num">${esc(fmt(res.e_cas_ha, 8))} Hartree</span>`],
     [S.casEnergyHf, `<span class="num">${ev(res.e_hf_ev, 6)}</span> <span class="sub num">${esc(fmt(res.e_hf_ha, 8))} Hartree</span>`],
     [S.casDiff, `<span class="num"><b>${ev(res.e_diff_ev, 4)}</b></span> <span class="sub num">${esc(fmt(res.e_diff_ha, 8))} Hartree</span>`],
-    [S.casMethod, `<span class="badge-method">${esc(methodText(res))}</span>${conv}<span class="sub"> 参照 ${esc(ref)} / ${esc(basis)}${esc(settingSuffix(res.settings))}</span>`],
-    [S.casSpin, `<span class="num">${esc(fmt(res.s2, 4))}</span>，<span class="num">${res.spin}</span>`],
+    [S.casMethod, `<span class="badge-method">${esc(methodText(res))}</span>${conv}<span class="sub"> ${L('参照', 'reference')} ${esc(ref)} / ${esc(basis)}${esc(settingSuffix(res.settings))}</span>`],
+    [S.casSpin, `<span class="num">${esc(fmt(res.s2, 4))}</span>${L('，', ', ')}<span class="num">${res.spin}</span>`],
     [S.casDetRow, `<span class="num">${Number(res.n_det).toLocaleString('ja-JP')}</span>` +
-      (res.casci ? '' : `<span class="sub">　${esc(S.casIters)} ${res.macro_iterations} 回</span>`) +
-      (typeof res.timing_s === 'number' ? `<span class="sub">　${esc(t('casSecondsShort', { s: fmt(res.timing_s, 1) }))}</span>` : '')],
+      (res.casci ? '' : `<span class="sub">${L(`　${esc(S.casIters)} ${res.macro_iterations} 回`, ` · ${esc(S.casIters)}: ${res.macro_iterations}`)}</span>`) +
+      (typeof res.timing_s === 'number' ? `<span class="sub">${L('　', ' · ')}${esc(t('casSecondsShort', { s: fmt(res.timing_s, 1) }))}</span>` : '')],
   ];
   const keyHtml = (k) => String(k).split(' (').map((x, i) => `<span class="nw">${esc(i ? `(${x}` : x)}</span>`).join(' ');
   R.summary.innerHTML = rows.map(([k, v]) => `<div class="k">${keyHtml(k)}</div><div class="v">${v}</div>`).join('');
@@ -536,7 +606,7 @@ function render(st) {
     R.statesTable.innerHTML = `<thead><tr><th>${esc(S.casColState)}</th><th>E (eV)</th><th>${esc(S.casColExc)}</th><th>⟨S²⟩</th><th class="l">${esc(S.casColMain)}</th></tr></thead><tbody>` +
       states.map((s) => {
         const c = (s.configurations || [])[0];
-        return `<tr><td>${s.state === 0 ? '基底状態' : `励起 ${s.state}`}</td><td>${esc(fmt(s.e_ev, 4))}</td><td><b>${esc(fmt(s.excitation_ev, 3))}</b></td>` +
+        return `<tr><td>${s.state === 0 ? L('基底状態', 'Ground') : L(`励起 ${s.state}`, `Excited ${s.state}`)}</td><td>${esc(fmt(s.e_ev, 4))}</td><td><b>${esc(fmt(s.excitation_ev, 3))}</b></td>` +
           `<td>${esc(fmt(s.s2, 3))}</td><td class="l">${c ? `${esc(c.pattern)} <span class="sub">(${esc(fmt(100 * c.weight, 0))} %)</span>` : ''}</td></tr>`;
       }).join('') + '</tbody>';
   }

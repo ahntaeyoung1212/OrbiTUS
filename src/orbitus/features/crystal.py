@@ -23,6 +23,7 @@ import os
 
 from ..engine import options
 from ..errors import ApiError
+from ..i18n import Text, plural, tr
 from ..jobkinds import JobKind, register
 from ..registry import (register_estimator, register_export, register_route, register_settings_check,
                         register_structure_loader)
@@ -40,24 +41,27 @@ def _norm_xc(v, s):
     if v in ("lda,vwn", "svwn"):
         v = "lda"
     if v not in XC_CHOICES:
-        raise options.SettingsError("bad_settings", "結晶の汎関数は LDA か PBE を選んでください．")
+        raise options.SettingsError("bad_settings", tr("結晶の汎関数は LDA か PBE を選んでください．",
+                                                       "Choose LDA or PBE as the functional for crystals."))
     return v
 
 
 def _norm_basis(v, s):
     v = str(v).strip().lower()
     if v not in BASIS_CHOICES:
-        raise options.SettingsError("bad_settings", "結晶の基底は gth-szv（最小基底）か gth-dzvp を選んでください．")
+        raise options.SettingsError("bad_settings", tr("結晶の基底は gth-szv（最小基底）か gth-dzvp を選んでください．",
+                                                       "Choose gth-szv (minimal basis) or gth-dzvp as the basis set for crystals."))
     return v
 
 
 def _norm_kmesh(v, s):
     try:
         n = int(v)
-    except (TypeError, ValueError):
-        raise options.SettingsError("bad_settings", "k 点の数は 2，3，4，6，8 から選んでください．")
+    except (TypeError, ValueError, OverflowError):
+        n = None
     if n not in KMESH_CHOICES:
-        raise options.SettingsError("bad_settings", "k 点の数は 2，3，4，6，8 から選んでください．")
+        raise options.SettingsError("bad_settings", tr("k 点の数は 2，3，4，6，8 から選んでください．",
+                                                       "Choose 2, 3, 4, 6 or 8 as the number of k points."))
     return n
 
 
@@ -66,10 +70,12 @@ def _norm_ke(v, s):
         return "auto"
     try:
         x = float(v)
-    except (TypeError, ValueError):
-        raise options.SettingsError("bad_settings", "平面波カットオフは「自動」か 40～300 Ha の数値にしてください．")
+    except (TypeError, ValueError, OverflowError):
+        raise options.SettingsError("bad_settings", tr("平面波カットオフは「自動」か 40～300 Ha の数値にしてください．",
+                                                       "The plane-wave cutoff must be \"Automatic\" or a number from 40 to 300 Ha."))
     if not 40.0 <= x <= 300.0:
-        raise options.SettingsError("bad_settings", "平面波カットオフは 40～300 Ha の間にしてください．")
+        raise options.SettingsError("bad_settings", tr("平面波カットオフは 40～300 Ha の間にしてください．",
+                                                       "The plane-wave cutoff must be between 40 and 300 Ha."))
     return x
 
 
@@ -80,10 +86,12 @@ def _norm_smearing(v, s):
         return "none"
     try:
         x = float(v)
-    except (TypeError, ValueError):
-        raise options.SettingsError("bad_settings", "スメアリングは「自動」「なし」か 0.01～1 eV の数値にしてください．")
+    except (TypeError, ValueError, OverflowError):
+        raise options.SettingsError("bad_settings", tr("スメアリングは「自動」「なし」か 0.01～1 eV の数値にしてください．",
+                                                       "The smearing must be \"Automatic\", \"None\" or a number from 0.01 to 1 eV."))
     if not 0.01 <= x <= 1.0:
-        raise options.SettingsError("bad_settings", "スメアリングの幅は 0.01～1 eV の間にしてください．")
+        raise options.SettingsError("bad_settings", tr("スメアリングの幅は 0.01～1 eV の間にしてください．",
+                                                       "The smearing width must be between 0.01 and 1 eV."))
     return x
 
 
@@ -101,11 +109,15 @@ def check_crystal_settings(app, structure, st):
     syms = app.session.symbols
     plan = cs.basis_plan(syms, st["crystal_basis"], st["crystal_xc"])
     if plan is None:
-        raise ApiError(400, "bad_basis", f"基底「{st['crystal_basis']}」には，この結晶の元素のデータがありません．gth-szv を選んでください．")
+        raise ApiError(400, "bad_basis", tr(f"基底「{st['crystal_basis']}」には，この結晶の元素のデータがありません．gth-szv を選んでください．",
+                                             f"The basis set {st['crystal_basis']} has no data for the elements of this crystal. Choose gth-szv."))
     nel = cs.n_valence(syms, plan["pseudo"], plan.get("pseudo_map"))
     if st["smearing"] == "none" and nel is not None and nel % 2:
-        raise ApiError(400, "odd_electrons", f"単位胞の価電子が {nel} 個（奇数）なので，スメアリング「なし」では計算できません"
-                                             "（金属です）．スメアリングを「自動」にしてください．")
+        raise ApiError(400, "odd_electrons", tr(f"単位胞の価電子が {nel} 個（奇数）なので，スメアリング「なし」では計算できません"
+                                                "（金属です）．スメアリングを「自動」にしてください．",
+                                                f"The unit cell has {nel} valence {plural(nel, 'electron', 'electrons')} (an odd number), so the "
+                                                "crystal is a metal and cannot be calculated with the smearing \"None\". "
+                                                "Set the smearing to \"Automatic\"."))
 
 
 register_settings_check("crystal", check_crystal_settings)
@@ -178,8 +190,9 @@ def _mem_job(job, ng, nao, nk_job, max_memory_gb, batch=0):
     return gb * MEM_MARGIN
 
 
-JOB_NAMES = {"crystal_scf": "① 結晶の SCF 計算", "crystal_bands": "② バンド構造", "crystal_dos": "③ 状態密度",
-             "crystal_bridge": "分子から結晶へ"}
+JOB_NAMES = {"crystal_scf": Text("① 結晶の SCF 計算", "① Crystal SCF"), "crystal_bands": Text("② バンド構造", "② Band structure"),
+             "crystal_dos": Text("③ 状態密度", "③ Density of states"),
+             "crystal_bridge": Text("分子から結晶へ", "From molecules to crystals")}
 
 
 def _sizes(rc):
@@ -243,18 +256,17 @@ def crystal_memory_gb(rc, metal, nel=None, dos_mesh=0):
 
 
 def memory_advice(kind, rc, settings=None):
-    """The remedies that can help this job (Japanese, joined with 「，」)."""
+    """The remedies that can help this job (joined with 「，」; in English: "…; …; …")."""
     st = settings or {}
     fam = st.get("crystal_basis") or rc.get("family") or ""
     auto = sorted(set((rc.get("upgraded") or {})) | set((rc.get("large_core") or {})))
     out = []
     if fam != "gth-szv" and str(rc.get("basis", "")).startswith("gth-dzvp"):
-        out.append("基底を gth-szv にする")
-    out.append("平面波カットオフを下げる")
-    if kind == "crystal_dos":
-        out.append("状態密度の k 点の数を減らす（③ の「k 点の数」）")
-    else:
-        out.append("k 点を減らす")
+        out.append(tr("基底を gth-szv にする", "change the basis set to gth-szv"))
+    out.append(tr("平面波カットオフを下げる", "lower the plane-wave cutoff"))
+    # only ① uses the k points of the settings: the band path of ② and the k mesh of ③ are fixed by the crystal
+    if kind == "crystal_scf":
+        out.append(tr("k 点の数を減らす", "use fewer k points"))
     return out, auto
 
 
@@ -264,12 +276,19 @@ def check_memory(kind, gb, rc=None, settings=None):
     if not phys or gb <= MEMORY_FRACTION * phys:
         return
     advice, auto = memory_advice(kind, rc or {}, settings)
-    note = (f"（{'，'.join(auto)} には大きな基底を自動で使っているので，基底を変えても小さくなりません）" if auto else "")
+    note = (tr(f"（{'，'.join(auto)} には大きな基底を自動で使っているので，基底を変えても小さくなりません）",
+               f" (A large basis set is used automatically for {', '.join(auto)}, so changing the basis set does not reduce the memory.)")
+            if auto else "")
+    many = len(advice) > 1
     raise ApiError(400, "too_much_memory",
-                   f"{JOB_NAMES.get(kind, 'この計算')}はメモリーを約 {gb:.0f} GB 使う見込みです．"
-                   f"このコンピューターのメモリー {phys:.0f} GB の 60 % を超えるので，実行しません"
-                   f"（メモリーが足りないとコンピューター全体が止まったようになります）．"
-                   f"{'，'.join(advice)}のどれかをしてから，もう一度実行してください．{note}")
+                   tr(f"{JOB_NAMES.get(kind, 'この計算')}はメモリーを約 {gb:.0f} GB 使う見込みです．"
+                      f"このコンピューターのメモリー {phys:.0f} GB の 60 % を超えるので，実行しません"
+                      f"（メモリーが足りないとコンピューター全体が止まったようになります）．"
+                      f"{'次のどれかをしてから' if many else '次のことをしてから'}，もう一度実行してください: {'，'.join(advice)}．{note}",
+                      f"{JOB_NAMES.get(kind, 'This calculation')} is expected to use about {gb:.0f} GB of memory. "
+                      f"This is more than 60 % of the {phys:.0f} GB of this computer, so it is not run "
+                      "(when memory runs out, the whole computer can seem to freeze). "
+                      f"Do {'one of the following' if many else 'the following'} and run it again: {'; '.join(advice)}.{note}"))
 
 
 def estimate_crystal(app, body):
@@ -292,7 +311,7 @@ def estimate_crystal(app, body):
         L = np.asarray(rc["lattice"], float) / cc.BOHR
         mesh = cutoff_to_mesh(L, rc["ke_cutoff"])
     except Exception as exc:  # noqa: BLE001
-        return {"nao": None, "n_electrons": None, "ok": False, "message": "計算の準備ができませんでした．",
+        return {"nao": None, "n_electrons": None, "ok": False, "message": tr("計算の準備ができませんでした．", "The calculation could not be prepared."),
                 "code": "bad_settings", "detail": str(exc), "cost": None, "hint": ""}
     import numpy as np
     ng = int(np.prod(mesh))
@@ -331,17 +350,25 @@ def estimate_crystal(app, body):
     phys = physical_memory_gb()
     limit = MEMORY_FRACTION * phys if phys else None
     too_big = [k for k, v in mem.items() if limit and v > limit]
-    hint = f"基底関数 {nao} 個，k 点 {nk} 個，FFT 格子 {'×'.join(str(int(x)) for x in mesh)}．"
-    hint += f"メモリー: ① 約 {_gb(mem['crystal_scf'])}，② 約 {_gb(mem['crystal_bands'])}，③ 約 {_gb(mem['crystal_dos'])}"
-    hint += f"（このコンピューターは {phys:.0f} GB，上限はその 60 %）．" if phys else "．"
+    fft = "×".join(str(int(x)) for x in mesh)
+    hint = tr(f"基底関数 {nao} 個，k 点 {nk} 個，FFT 格子 {fft}．",
+              f"{nao} basis {plural(nao, 'function', 'functions')}, {nk} k {plural(nk, 'point', 'points')}, FFT mesh {fft}. ")
+    m1, m2, m3 = (_gb(mem[k]) for k in ("crystal_scf", "crystal_bands", "crystal_dos"))
+    hint += tr(f"メモリー: ① 約 {m1}，② 約 {m2}，③ 約 {m3}", f"Memory: ① about {m1}, ② about {m2}, ③ about {m3}")
+    hint += tr(f"（このコンピューターは {phys:.0f} GB，上限はその 60 %）．",
+               f" (this computer has {phys:.0f} GB; the limit is 60 % of it).") if phys else tr("．", ".")
     if too_big:
         advice = []
         for k in too_big:
             for a in memory_advice(k, rc, st)[0]:
                 if a not in advice:
                     advice.append(a)
-        hint += ("メモリーが足りないので，" + "，".join(JOB_NAMES[k] for k in too_big)
-                 + " は実行できません．" + "，".join(advice) + "のどれかをしてください．")
+        names = [str(JOB_NAMES[k]) for k in too_big]
+        many = len(advice) > 1
+        hint += tr("メモリーが足りないので，" + "，".join(names) + " は実行できません．"
+                   + ("次のどれかをしてください: " if many else "次のことをしてください: ") + "，".join(advice) + "．",
+                   " There is not enough memory to run " + ", ".join(names)
+                   + (". Do one of the following: " if many else ". Do the following: ") + "; ".join(advice) + ".")
     return {"nao": nao, "n_electrons": nel, "ok": True, "message": "", "cost": cost, "hint": hint,
             "seconds": {k: round(v, 1) for k, v in t.items()}, "method_label": f"KRKS {st['crystal_xc'].upper()}",
             "theory_label": st["crystal_xc"].upper(), "memory_gb": round(mem_gb, 1),
@@ -365,19 +392,19 @@ def _load_text(body):
     if ex:
         path = cs.sample_path(str(ex))
         if path is None or not os.path.exists(path):
-            raise ApiError(404, "no_example", f"例題「{ex}」はありません．")
+            raise ApiError(404, "no_example", tr(f"例題「{ex}」はありません．", f"There is no sample '{ex}'."))
         with open(path, encoding="utf-8") as f:
             text = f.read()
         e = cs.sample_label(str(ex))
         return text, os.path.basename(path), e["id"].replace("crystal-", ""), str(ex), None
     text = body.get("text")
     if not isinstance(text, str):
-        raise ApiError(400, "bad_file", "ファイルの内容（text）がありません．")
+        raise ApiError(400, "bad_file", tr("ファイルの内容（text）がありません．", "The contents of the file (text) are missing."))
     filename = str(body.get("filename") or "crystal.cif")
     name = os.path.splitext(os.path.basename(filename))[0] or "crystal"
     fmt = body.get("format")
     if fmt not in (None, "cif", "poscar"):
-        raise ApiError(400, "bad_file", "format は cif か poscar です．")
+        raise ApiError(400, "bad_file", tr("format は cif か poscar です．", "format must be cif or poscar."))
     return text, filename, name, None, fmt
 
 
@@ -403,7 +430,8 @@ def load_crystal(app, body):
     try:
         lat, syms, frac = cs.parse(text, filename, fmt)
         if len(syms) > 400:
-            raise cs.CrystalError("too_large", f"単位胞に原子が {len(syms)} 個あります．大きすぎます．")
+            raise cs.CrystalError("too_large", tr(f"単位胞に原子が {len(syms)} 個あります．大きすぎます．",
+                                                  f"The unit cell has {len(syms)} atoms, which is too many."))
         prim, info = cs.analyze(lat, frac, syms)
         warnings = cs.check_cell(prim["symbols"], info)
     except cs.CrystalError as e:
@@ -443,9 +471,11 @@ def _scf_store(app, st, what):
     res = s.results.get("cscf")
     store = s.store.get("cscf")
     if not res or store is None or res.get("revision") != s.revision:
-        raise ApiError(400, "needs_scf", f"先に ① 結晶の SCF 計算を実行してください（{what}はその結果から計算します）．")
+        raise ApiError(400, "needs_scf", tr(f"先に ① 結晶の SCF 計算を実行してください（{what}はその結果から計算します）．",
+                                             f"Run ① Crystal SCF first ({what} is calculated from its result)."))
     if not _same_settings(res.get("settings") or {}, st):
-        raise ApiError(400, "stale_scf", "計算設定が ① のときと違います．先に ① 結晶の SCF 計算をもう一度実行してください．")
+        raise ApiError(400, "stale_scf", tr("計算設定が ① のときと違います．先に ① 結晶の SCF 計算をもう一度実行してください．",
+                                             "The calculation settings are not those of ①. Run ① Crystal SCF again first."))
     return store
 
 
@@ -467,20 +497,21 @@ def _metal_of_scf(app):
 
 
 def validate_bands(app, structure, st, opts):
-    store = _scf_store(app, st, "バンド構造")
+    store = _scf_store(app, st, tr("バンド構造", "the band structure"))
     mem, plan = crystal_memory_plan(store["recipe"], _metal_of_scf(app))
     check_memory("crystal_bands", mem["crystal_bands"], store["recipe"], st)
     return {"recipe": store["recipe"], "arrays": store["arrays"], "k_batch": plan["crystal_bands"]}
 
 
 def validate_dos(app, structure, st, opts):
-    store = _scf_store(app, st, "状態密度")
+    store = _scf_store(app, st, tr("状態密度", "the density of states"))
     try:
         n = int(opts.get("mesh") or 0)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "k 点の数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("k 点の数は整数で指定してください．", "The number of k points must be an integer."))
     if n and not 2 <= n <= 32:
-        raise ApiError(400, "bad_options", "状態密度の k 点は 1 方向あたり 2～32 にしてください．")
+        raise ApiError(400, "bad_options", tr("状態密度の k 点は 1 方向あたり 2～32 にしてください．",
+                                               "The number of k points for the density of states must be from 2 to 32 per direction."))
     mem, plan = crystal_memory_plan(store["recipe"], _metal_of_scf(app), dos_mesh=n)
     check_memory("crystal_dos", mem["crystal_dos"], store["recipe"], st)
     return {"recipe": store["recipe"], "arrays": store["arrays"], "dos_mesh": n, "k_batch": plan["crystal_dos"]}
@@ -490,27 +521,33 @@ def validate_bridge(app, structure, st, opts):
     from ..engine import crystal_bridge as cb
     chain = app.session.kind_data.get("chain")
     if not chain:
-        raise ApiError(400, "not_chain", "「分子から結晶へ」は，原子が一直線に並んだ鎖（例題「水素原子の鎖」）でだけ使えます．")
+        raise ApiError(400, "not_chain", tr("「分子から結晶へ」は，原子が一直線に並んだ鎖（例題「水素原子の鎖」）でだけ使えます．",
+                                             "\"From molecules to crystals\" is available only for a chain of atoms on a straight line "
+                                             "(the hydrogen chain samples)."))
     from ..engine import crystal_calc as cc
     try:
         plan_rc = cc.recipe(app.session.kind_data["prim"], app.session.kind_data["periodic"], st)
     except cc.CrystalCalcError as e:
         raise ApiError(400, e.code, e.message)
     if not cb.basis_all_s(plan_rc["basis"], plan_rc["symbols"]):
-        raise ApiError(400, "not_s_basis", "「分子から結晶へ」は s 型の基底関数だけの計算で使えます．"
-                                           "基底（結晶）を gth-szv にして，① 結晶の SCF 計算からやり直してください．")
-    store = _scf_store(app, st, "分子から結晶へ")
+        raise ApiError(400, "not_s_basis", tr("「分子から結晶へ」は s 型の基底関数だけの計算で使えます．"
+                                              "基底（結晶）を gth-szv にして，① 結晶の SCF 計算からやり直してください．",
+                                              "\"From molecules to crystals\" is available only for calculations with s-type basis functions "
+                                              "alone. Set the basis set (crystal) to gth-szv and start again from ① Crystal SCF."))
+    store = _scf_store(app, st, tr("分子から結晶へ", "\"From molecules to crystals\""))
     rc = store["recipe"]
     sizes = opts.get("sizes") or list(cb.DEFAULT_SIZES)
     try:
         sizes = sorted({int(n) for n in sizes})
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "環の大きさ N は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("環の大きさ N は整数で指定してください．", "The ring size N must be an integer."))
     nat = len(chain["spacings"])
     if not sizes or len(sizes) > 4 or any(n not in cb.SIZES for n in sizes) \
             or max(sizes) * nat > cb.MAX_RING_ATOMS:
-        raise ApiError(400, "bad_options", f"環の大きさ N は {', '.join(map(str, cb.SIZES))} から 4 個まで，"
-                                           f"原子 {cb.MAX_RING_ATOMS} 個以下で選んでください．")
+        raise ApiError(400, "bad_options", tr(f"環の大きさ N は {', '.join(map(str, cb.SIZES))} から 4 個まで，"
+                                              f"原子 {cb.MAX_RING_ATOMS} 個以下で選んでください．",
+                                              f"Choose up to 4 ring sizes N from {', '.join(map(str, cb.SIZES))}, "
+                                              f"with at most {cb.MAX_RING_ATOMS} atoms in a ring."))
     mem, plan = crystal_memory_plan(rc, _metal_of_scf(app))
     check_memory("crystal_bridge", mem["crystal_bridge"], rc, st)
     return {"recipe": rc, "arrays": store["arrays"], "chain": chain, "sizes": sizes, "k_batch": plan["crystal_bridge"]}
@@ -598,13 +635,13 @@ def run_scf_job(payload, emit):
 
 def route_samples(app, query):
     from ..engine import crystal_struct as cs
-    return 200, {"samples": cs.sample_list(), "group": {"id": "crystal", "label": "結晶"}}
+    return 200, {"samples": cs.sample_list(), "group": {"id": "crystal", "label": tr("結晶", "Crystals")}}
 
 
 def _require_crystal(app):
     s = app.require_structure()
     if s.structure_kind != "crystal":
-        raise ApiError(400, "wrong_structure_kind", "この機能は結晶でだけ使えます．")
+        raise ApiError(400, "wrong_structure_kind", tr("この機能は結晶でだけ使えます．", "This feature is available only for crystals."))
     return s
 
 
@@ -615,7 +652,8 @@ def route_dos(app, query):
         res = s.results.get("cdos")
         arr = s.store.get("cdos")
         if not res or arr is None or res.get("revision") != s.revision:
-            raise ApiError(404, "no_result", "状態密度の結果がありません．先に ③ 状態密度を実行してください．")
+            raise ApiError(404, "no_result", tr("状態密度の結果がありません．先に ③ 状態密度を実行してください．",
+                                                 "There is no density of states yet. Run ③ Density of states first."))
     try:
         grid, cols, info = cd.curves(res, arr, query.get("sigma_ev"), query.get("points"), query.get("e_min"),
                                      query.get("e_max"), query.get("bond"), query.get("atoms") in ("1", "true"))
@@ -642,22 +680,25 @@ def _orbital_args(app, query):
     arr = s.store.get("cbands")
     scf = s.store.get("cscf")
     if not res or arr is None or scf is None or res.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "バンド構造の結果がありません．先に ② バンド構造を実行してください．")
+        raise ApiError(404, "no_result", tr("バンド構造の結果がありません．先に ② バンド構造を実行してください．",
+                                             "There is no band structure yet. Run ② Band structure first."))
     try:
         k = int(query.get("k"))
         band = int(query.get("band"))
         cells = int(query.get("cells") or 1)
         points = int(query.get("points") or 48)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "k，band，cells，points は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("k，band，cells，points は整数で指定してください．",
+                                               "k, band, cells and points must be integers."))
     if not 0 <= k < len(arr["kfrac"]):
-        raise ApiError(400, "bad_options", "k 点の番号が範囲外です．")
+        raise ApiError(400, "bad_options", tr("k 点の番号が範囲外です．", "The number of the k point is out of range."))
     if not 1 <= band <= arr["C"].shape[2]:
-        raise ApiError(400, "bad_options", "バンドの番号が範囲外です．")
+        raise ApiError(400, "bad_options", tr("バンドの番号が範囲外です．", "The band number is out of range."))
     if cells not in (1, 2):
-        raise ApiError(400, "bad_options", "表示する範囲（cells）は 1 か 2 です．")
+        raise ApiError(400, "bad_options", tr("表示する範囲（cells）は 1 か 2 です．", "The displayed range (cells) must be 1 or 2."))
     if not 24 <= points <= 90:
-        raise ApiError(400, "bad_options", "格子点の数（points）は 24 から 90 の間にしてください．")
+        raise ApiError(400, "bad_options", tr("格子点の数（points）は 24 から 90 の間にしてください．",
+                                               "The number of grid points (points) must be between 24 and 90."))
     return s, res, arr, scf, k, band, cells, points
 
 
@@ -723,7 +764,8 @@ def export_bands_csv(app, body):
     s = _require_crystal(app)
     res = s.results.get("cbands")
     if not res or res.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "バンド構造の結果がありません．先に ② バンド構造を実行してください．")
+        raise ApiError(404, "no_result", tr("バンド構造の結果がありません．先に ② バンド構造を実行してください．",
+                                             "There is no band structure yet. Run ② Band structure first."))
     nb = res["n_bands"]
     lines = ["# energies in eV relative to " + ("the Fermi level" if res["metal"] else "the valence band maximum")
              + f" (E_ref = {res['e_ref_ev']:.6f} eV on the raw scale)",

@@ -1,5 +1,5 @@
 // Tab 「状態密度」: total and partial density of states, orbital sticks, COOP / −COHP of a pair.
-import { S } from './strings.js';
+import { S, COMMA } from './strings.js';
 import { h, esc, fmt, labelHtml, HA_EV } from './format.js';
 import { api } from './api.js';
 import { state, on, staleReason } from './store.js';
@@ -810,7 +810,7 @@ class DosChart {
     const tot = this.curveData[0].ys;
     let html = `<div class="num"><b>${esc(fmt(E, 3))} eV</b></div>`;
     if (d.channels.length > 1) {
-      html += `<div class="num">${esc(S.dosTotal)} α ${esc(fmt(tot[0][k], 3))}，β ${esc(fmt(tot[1][k], 3))}</div>`;
+      html += `<div class="num">${esc(S.dosTotal)} α ${esc(fmt(tot[0][k], 3))}${COMMA}β ${esc(fmt(tot[1][k], 3))}</div>`;
     } else {
       html += `<div class="num">${esc(S.dosTotal)} ${esc(fmt(tot[0][k], 3))}</div>`;
     }

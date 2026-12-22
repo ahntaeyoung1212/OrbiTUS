@@ -30,6 +30,7 @@ import time
 
 import numpy as np
 
+from ..i18n import plural, tr
 from . import calc, excited_solver, options, symmetry
 
 HARTREE_TO_EV = calc.HARTREE_TO_EV
@@ -237,7 +238,9 @@ def transition_irreps(mol, sym, mf, vs, energies_ev, unrestricted):
                     else:
                         unclear += 1
             if unclear:
-                note = f"{unclear} 個の状態は既約表現をはっきり決められなかったため，空欄にしています．"
+                note = tr(f"{unclear} 個の状態は既約表現をはっきり決められなかったため，空欄にしています．",
+                          f"The irreducible representation of {unclear} {plural(unclear, 'state', 'states')} could not be "
+                          "determined clearly, so it is left blank.")
             return labels, groups, note
         # linear
         S = mol.intor_symmetric("int1e_ovlp")
@@ -266,10 +269,15 @@ def transition_irreps(mol, sym, mf, vs, energies_ev, unrestricted):
                 else:
                     labels[i] = nm[0].lower() + nm[1:]
         if unclear:
-            note = f"{unclear} 個の状態は Σ，Π，Δ を決められなかったため，空欄にしています．"
+            note = tr(f"{unclear} 個の状態は Σ，Π，Δ を決められなかったため，空欄にしています．",
+                      f"For {unclear} {plural(unclear, 'state', 'states')}, Σ, Π or Δ could not be determined, so the label is "
+                      "left blank.")
         return labels, groups, note
     except ValueError as exc:
-        return [""] * n, groups, f"構造が点群の対称性をもたないため，状態の既約表現を決められませんでした（{exc}）．"
+        return [""] * n, groups, tr(
+            f"構造が点群の対称性をもたないため，状態の既約表現を決められませんでした（{exc}）．",
+            "The irreducible representations of the states could not be determined, because the structure does not have the "
+            f"symmetry of the point group ({exc}).")
 
 
 def _ground_irrep_open_shell(sym, scf_res):
@@ -321,7 +329,9 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
     kind = options.resolve_method(settings)
     if kind == "rohf":
         raise calc.CalcError("rohf_excited",
-                             "制限開殻 (ROHF / ROKS) では励起状態を計算できません．計算方法を「自動」か「非制限」にするか，閉殻の分子にしてください．")
+                             tr("制限開殻 (ROHF / ROKS) では励起状態を計算できません．計算方法を「自動」か「非制限」にするか，閉殻の分子にしてください．",
+                                "Excited states are not available with restricted open-shell (ROHF / ROKS). Set the method "
+                                "to \"Automatic\" or \"Unrestricted\", or use a closed-shell molecule."))
     unrestricted = kind == "unrestricted"
     triplet = bool(triplet) and not unrestricted
     if tda is None:
@@ -332,15 +342,20 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
     scf_settings = dict(settings, theory="hf") if correlated else dict(settings)
     notes = []
     if correlated:
-        notes.append(f"{options.theory_label(settings)} は励起状態には使えないため，HF を参照にした "
-                     f"{'CIS' if tda else 'TDHF'} で計算しました．")
+        notes.append(tr(f"{options.theory_label(settings)} は励起状態には使えないため，HF を参照にした "
+                        f"{'CIS' if tda else 'TDHF'} で計算しました．",
+                        f"{options.theory_label(settings)} is not available for excited states, so they were calculated with "
+                        f"{'CIS' if tda else 'TDHF'} based on the HF reference."))
     mol = calc.build_mol(symbols, coords, scf_settings)
     mf = calc.make_mf(mol, scf_settings)
-    emit("stage", text=f"基底状態の SCF 計算中…（{options.method_label(scf_settings)}/{settings['basis']}，"
-                       f"基底関数 {mol.nao_nr()} 個）")
+    emit("stage", text=tr(f"基底状態の SCF 計算中…（{options.method_label(scf_settings)}/{settings['basis']}，"
+                          f"基底関数 {mol.nao_nr()} 個）",
+                          f"SCF calculation of the ground state… ({options.method_label(scf_settings)}/{settings['basis']}, "
+                          f"{mol.nao_nr()} basis {plural(mol.nao_nr(), 'function', 'functions')})"))
     t_scf = calc.run_scf(mf, emit)
     if not mf.converged:
-        notes.append("基底状態の SCF が収束しませんでした．励起エネルギーは参考値です．")
+        notes.append(tr("基底状態の SCF が収束しませんでした．励起エネルギーは参考値です．",
+                        "The SCF of the ground state did not converge. The excitation energies are only a rough guide."))
     scf_res, scf_arrays = calc.scf_result(mf, mol, scf_settings, sym, t_scf, emit)
     occ = np.asarray(mf.mo_occ)
     if unrestricted:
@@ -352,9 +367,14 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
         nvir = len(occ) - nocc
         nov = nocc * nvir
     if nov < 1:
-        raise calc.CalcError("no_excitation", "空の軌道がないため，励起状態はありません．基底を大きくしてください．")
+        raise calc.CalcError("no_excitation", tr("空の軌道がないため，励起状態はありません．基底を大きくしてください．",
+                                                "There are no virtual orbitals, so there are no excited states. "
+                                                "Use a larger basis set."))
     if nstates > nov:
-        notes.append(f"励起の組み合わせは {nov} 通りしかないため，{nov} 個の状態を計算しました．")
+        notes.append(tr(
+            f"励起の組み合わせは {nov} 通りしかないため，{nov} 個の状態を計算しました．",
+            f"Only {nov} single {plural(nov, 'excitation is', 'excitations are')} possible, so {nov} "
+            f"{plural(nov, 'state was', 'states were')} calculated."))
         nstates = nov
     info = symmetry.table_info(sym) if sym.get("kind") == "table" else None
     has_degenerate = sym.get("kind") == "linear" or (info is not None and any(d > 1 for d in info["dims"]))
@@ -372,10 +392,14 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
     if not unrestricted:
         td.singlet = not triplet
     td.max_memory = mol.max_memory
-    what = "三重項" if triplet else ("一重項" if not unrestricted else "励起")
+    what = (tr("三重項", "triplet") if triplet
+            else (tr("一重項", "singlet") if not unrestricted else tr("励起", "excited")))
     full = nov <= excited_solver.full_max(tda, scf_settings["theory"])
-    emit("stage", text=f"{name} で{what}状態を {nstates} 個計算中…（"
-                       f"{'行列の対角化' if full else 'デビッドソン法'}，励起の組み合わせ {nov} 通り）")
+    emit("stage", text=tr(f"{name} で{what}状態を {nstates} 個計算中…（"
+                          f"{'行列の対角化' if full else 'デビッドソン法'}，励起の組み合わせ {nov} 通り）",
+                          f"Calculating {nstates} {what} {plural(nstates, 'state', 'states')} with {name}… ("
+                          f"{'matrix diagonalization' if full else 'Davidson method'}, "
+                          f"{nov} single {plural(nov, 'excitation', 'excitations')})"))
     emit("progress", fraction=0.3, text="")
     t1 = time.perf_counter()
     chans = ["alpha", "beta"] if unrestricted else ["restricted"]
@@ -388,17 +412,23 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
                      f"complete = {solver.get('complete')}, "
                      f"E (eV) = {np.round(np.asarray(td.e) * HARTREE_TO_EV, 4).tolist()}")
     if not np.all(conv[:nstates]):
-        notes.append("一部の励起状態の反復計算が収束しませんでした．その状態の値は参考値です．")
+        notes.append(tr("一部の励起状態の反復計算が収束しませんでした．その状態の値は参考値です．",
+                        "The iterations did not converge for some excited states. The values of these states are only a "
+                        "rough guide."))
     if solver.get("changed_on_check"):
-        notes.append("検算（状態を増やした計算）で，最初の計算では見つからなかった低い状態が見つかったため，その結果を表示しています．"
-                     "まだ低い状態が抜けている可能性があります．状態の数を増やして確かめてください．")
+        notes.append(tr("検算（状態を増やした計算）で，最初の計算では見つからなかった低い状態が見つかったため，その結果を表示しています．"
+                        "まだ低い状態が抜けている可能性があります．状態の数を増やして確かめてください．",
+                        "A check with more states found low states that the first calculation had missed. The results of the "
+                        "check are shown. Some low states may still be missing. Increase the number of states to make sure."))
     e_ha = np.asarray(td.e, float)
     e_ev = e_ha * HARTREE_TO_EV
     # keep the first nstates, completed to the end of a degenerate set
     keep = min(nstates, len(e_ev))
     while keep < len(e_ev) and abs(e_ev[keep] - e_ev[keep - 1]) < STATE_DEGEN_EV:
         keep += 1
-    emit("stage", text="振動子強度・状態の既約表現・自然遷移軌道を求めています…")
+    emit("stage", text=tr("振動子強度・状態の既約表現・自然遷移軌道を求めています…",
+                          "Calculating the oscillator strengths, the irreducible representations of the states and the "
+                          "natural transition orbitals…"))
     emit("progress", fraction=0.85, text="")
     if triplet:
         f = np.zeros(len(e_ev))
@@ -417,14 +447,19 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
         if ground is None:
             trans = [""] * len(trans)
             if kind_sym not in ("atom", "no_table"):
-                notes.append("開殻分子で基底状態の既約表現を確実に決められないため，励起状態の既約表現と選択則は表示しません．")
+                notes.append(tr("開殻分子で基底状態の既約表現を確実に決められないため，励起状態の既約表現と選択則は表示しません．",
+                                "The irreducible representation of the ground state of this open-shell molecule cannot be "
+                                "determined with certainty, so the irreducible representations of the excited states and the "
+                                "selection rules are not shown."))
             sym_note = ""
     else:
         ground = _totally_symmetric(sym) if kind_sym in ("table", "linear", "c1") else None
     if sym_note:
         notes.append(sym_note)
     if unrestricted:
-        notes.append("非制限法（UHF / UKS）の励起状態は一重項・三重項に分けられず，スピンが混ざることもあるため，多重度は表示しません．")
+        notes.append(tr("非制限法（UHF / UKS）の励起状態は一重項・三重項に分けられず，スピンが混ざることもあるため，多重度は表示しません．",
+                        "Excited states of an unrestricted method (UHF / UKS) cannot be separated into singlets and triplets "
+                        "and may be spin contaminated, so no multiplicity is shown."))
     fi = symmetry.function_irreps(sym) if kind_sym in ("table", "linear", "c1") else None
     vec = {}
     if fi:
@@ -514,11 +549,11 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
             allowed = bool(pol)
             rule = "allowed" if allowed else "symmetry"
         if rule == "allowed":
-            rule_text = f"許容（{', '.join(pol)} 偏光）"
+            rule_text = tr(f"許容（{', '.join(pol)} 偏光）", f"allowed ({', '.join(pol)} polarized)")
         elif rule == "symmetry":
-            rule_text = "禁制（対称性）"
+            rule_text = tr("禁制（対称性）", "forbidden (symmetry)")
         elif rule == "spin":
-            rule_text = "禁制（スピン）"
+            rule_text = tr("禁制（スピン）", "forbidden (spin)")
         else:
             rule_text = "—"
         sid = len(sets)
@@ -538,9 +573,12 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
         st["name"] = f"{prefix}{st['index']}" if prefix else f"{st['index']}"
 
     if kind_sym == "atom":
-        notes.append("原子では状態の既約表現（点群のラベル）はつけません．")
+        notes.append(tr("原子では状態の既約表現（点群のラベル）はつけません．",
+                        "For an atom, the states get no irreducible representation (point group label)."))
     elif kind_sym == "no_table":
-        notes.append("点群の対称操作を指標表と対応づけられなかったため，状態の既約表現と選択則はわかりません．")
+        notes.append(tr("点群の対称操作を指標表と対応づけられなかったため，状態の既約表現と選択則はわかりません．",
+                        "The symmetry operations of the point group could not be matched to a character table, so the "
+                        "irreducible representations of the states and the selection rules are unknown."))
     fi_out = None
     if fi:
         fi_out = {c: (upper_irrep(fi[c]) if fi.get(c) else None) for c in ("x", "y", "z")}
@@ -559,7 +597,9 @@ def run(symbols, coords, settings, sym, nstates=10, triplet=False, tda=None, emi
         "settings": dict(settings), "method": name, "tda": tda,
         "multiplicity": "unrestricted" if unrestricted else ("triplet" if triplet else "singlet"),
         "reference": options.method_label(scf_settings), "reference_theory": options.theory_label(scf_settings),
-        "method_label": f"{name}（{options.theory_label(scf_settings)}/{options.basis_label(settings['basis'])}）",
+        "method_label": tr(
+            f"{name}（{options.theory_label(scf_settings)}/{options.basis_label(settings['basis'])}）",
+            f"{name} ({options.theory_label(scf_settings)}/{options.basis_label(settings['basis'])})"),
         "nstates_requested": int(nstates), "n_states": len(states), "n_roots_computed": int(len(td.e)), "solver": solver,
         "point_group": sym.get("schoenflies") or "", "sym_kind": kind_sym,
         "ground": {"irrep": upper_irrep(ground) if ground else "",

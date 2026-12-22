@@ -32,6 +32,7 @@ import re
 
 import numpy as np
 
+from ..i18n import tr
 from . import symmetry
 
 PATH_TOLERANCE = 0.01   # Å, point-group detection along a path (never symmetrised)
@@ -98,7 +99,8 @@ def label_point(symbols, coords, mol_builder, channels, tolerance=PATH_TOLERANCE
     notes = []
     labels, irreps = {}, {}
     if resid > 1e-6:
-        notes.append("向きの対応がとれなかったため，この点の軌道にラベルをつけていません．")
+        notes.append(tr("向きの対応がとれなかったため，この点の軌道にラベルをつけていません．",
+                        "The orientations could not be matched, so the orbitals of this point have no labels."))
         for name, C, e in channels:
             labels[name] = [""] * C.shape[1]
             irreps[name] = [""] * C.shape[1]

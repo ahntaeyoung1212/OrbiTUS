@@ -27,6 +27,7 @@ import numpy as np
 
 from . import crystal_calc as cc
 from . import crystal_struct as cs
+from ..i18n import Text, tr
 
 HARTREE_TO_EV = 27.211386245988
 BOHR = 0.52917721092
@@ -177,7 +178,7 @@ def run_dos(payload, emit):
     A = payload["arrays"]
     n = int(payload.get("dos_mesh") or 0)
     cc.use_k_batch(payload.get("k_batch"), emit)
-    emit("stage", text="SCF の結果から平均場を組み立てています…")
+    emit("stage", text=tr("SCF の結果から平均場を組み立てています…", "Rebuilding the mean field from the SCF result…"))
     cell, mf, dm = cc.mean_field_from_store(rc, A["kpts_abs"], A["dm"])
     natm = cell.natm
     nper = sum(1 for p in rc["periodic"] if p)
@@ -191,7 +192,8 @@ def run_dos(payload, emit):
     kpts = cell.make_kpts(mesh)
     kfrac = cell.get_scaled_kpts(kpts)
     nk = len(kpts)
-    emit("stage", text=f"状態密度用の {nk} 個の k 点で固有値を計算しています…")
+    emit("stage", text=tr(f"状態密度用の {nk} 個の k 点で固有値を計算しています…",
+                          f"Calculating the eigenvalues at the {nk} k points for the density of states…"))
     e_ha, C, F, S = cc.bands_fock(mf, kpts, dm, cell)
     emit("progress", fraction=0.4, text="")
     # PySCF pads the directions it removed as linearly dependent with 1e30 Ha (zero coefficients):
@@ -226,7 +228,8 @@ def run_dos(payload, emit):
             edges = {"vbm_mesh_ev": float(ev[:, nocc - 1].max() - e_ref), "cbm_mesh_ev": None, "no_empty_band": True}
     e_ev = e_ha * HARTREE_TO_EV
     # Löwdin projections
-    emit("stage", text="原子と軌道の種類ごとの重み（Löwdin）を計算しています…")
+    emit("stage", text=tr("原子と軌道の種類ごとの重み（Löwdin）を計算しています…",
+                          "Calculating the weights of each atom and orbital type (Löwdin)…"))
     ao_atom, ao_l = ao_atom_l(cell)
     syms = list(rc["symbols"])
     nmo = e_ha.shape[1]
@@ -257,7 +260,7 @@ def run_dos(payload, emit):
         atoms.append({"atom": a, "el": syms[a], "population": round(float(np.sum(w[:, None] * occ * awk)), 4)})
     emit("progress", fraction=0.6, text="")
     # real-space blocks and bonds
-    emit("stage", text="原子の組ごとの COOP / COHP を計算しています…")
+    emit("stage", text=tr("原子の組ごとの COOP / COHP を計算しています…", "Calculating COOP / COHP of each pair of atoms…"))
     L = np.asarray(rc["lattice"], float)
     frac = np.asarray(rc["frac"], float)
     cart = frac @ L
@@ -327,13 +330,14 @@ def run_dos(payload, emit):
     checks = sum_rule_checks(nelec, n_states, lowdin_total, sum_icoop, sum_icohp, band_energy)
     bonds_ok = bool(minimal and amp < AMP_MAX and checks["icoop"]["ok"])
     if not minimal:
-        bonds_note = BONDS_NOTE
+        bonds_note = str(BONDS_NOTE)
         if bigger:
-            bonds_note += ("この結晶では " + "，".join(bigger) + " に分極関数のある基底を使っている（最小基底では計算できない）ため，"
-                           "GTH-SZV を選んでも COOP と COHP は表示できません．")
+            bonds_note += tr("この結晶では " + "，".join(bigger) + " に分極関数のある基底を使っている（最小基底では計算できない）ため，"
+                             "GTH-SZV を選んでも COOP と COHP は表示できません．",
+                             " In this crystal, a basis set with polarization functions is used for " + ", ".join(bigger)
+                             + " (the minimal basis cannot be used), so COOP and COHP cannot be shown even if you choose GTH-SZV.")
     elif not bonds_ok:
-        bonds_note = ("この結晶ではこの基底がほとんど一次従属で（重なり行列の最小固有値 "
-                      f"{s_min:.1e}），原子の組への分け方が信用できないため，COOP と COHP は表示しません．")
+        bonds_note = failed_checks_note(checks, amp, s_min, mesh)
     else:
         bonds_note = ""
     res = {
@@ -366,11 +370,38 @@ def run_dos(payload, emit):
     return {"cdos": res, "arrays": arrays}
 
 
-BONDS_NOTE = ("結合の解析（COOP / COHP）には，原子の軌道に近い最小基底が必要です．"
-              "分極関数のある大きな基底では，電子を原子の組に分ける分け方に意味がなくなり，"
-              "ダイヤモンドの C–C 結合さえ反結合性に見えてしまいます（結合 1 本あたり GTH-SZV: −ICOHP 12.6 eV，ICOOP 0.83；GTH-DZVP: −ICOHP −33.6 eV，ICOOP −4.05）．")
+BONDS_NOTE = Text("結合の解析（COOP / COHP）には，原子の軌道に近い最小基底が必要です．"
+                  "分極関数のある大きな基底では，電子を原子の組に分ける分け方に意味がなくなり，"
+                  "ダイヤモンドの C–C 結合さえ反結合性に見えてしまいます（結合 1 本あたり GTH-SZV: −ICOHP 12.6 eV，ICOOP 0.83；GTH-DZVP: −ICOHP −33.6 eV，ICOOP −4.05）．",
+                  "The bond analysis (COOP / COHP) needs a minimal basis that is close to atomic orbitals. In a large basis set with "
+                  "polarization functions, the way the electrons are divided among pairs of atoms loses its meaning, and even the C–C "
+                  "bond of diamond looks antibonding (per bond, GTH-SZV: −ICOHP 12.6 eV, ICOOP 0.83; GTH-DZVP: −ICOHP −33.6 eV, "
+                  "ICOOP −4.05).")
 AMP_MAX = 50.0          # max ‖C‖² of an occupied state for which COOP / COHP are shown
 ICOOP_TOL = 0.05        # |Σ ICOOP(all pairs) − N| / N
+
+
+def failed_checks_note(checks, amp, s_min, mesh):
+    """Why COOP / COHP of a minimal basis are not shown: one sentence for each failed check ('' when both pass)."""
+    out = []
+    if not amp < AMP_MAX:
+        out.append(tr(f"この結晶ではこの基底がほとんど一次従属で（重なり行列の最小固有値 {s_min:.1e}），占有状態の軌道係数の"
+                      f"二乗の和が {amp:.0f} まで大きくなっています（1 に近いのが普通で，{AMP_MAX:g} 未満を条件にしています）．",
+                      f"In this crystal the basis functions are almost linearly dependent (smallest eigenvalue of the overlap matrix {s_min:.1e}), "
+                      f"and the sum of the squared orbital coefficients of an occupied state reaches {amp:.0f} "
+                      f"(it is normally close to 1 and must be below {AMP_MAX:g})."))
+    ic = checks["icoop"]
+    if not ic["ok"]:
+        m = "×".join(str(int(x)) for x in mesh)
+        out.append(tr(f"すべての原子の組の ICOOP の和が {ic['value']:.3f} で，価電子の数 {ic['expected']:g} と合いません"
+                      f"（許す差は {ic['tol']:.2g}）．③ の k 点（{m}）が粗すぎるときに起こります．",
+                      f"The ICOOP values of all pairs of atoms add up to {ic['value']:.3f}, not to the number of valence electrons, {ic['expected']:g} "
+                      f"(allowed difference: {ic['tol']:.2g}). This happens when the k mesh of ③ ({m}) is too coarse."))
+    if not out:
+        return ""
+    out.append(tr("原子の組への分け方が信用できないため，COOP と COHP は表示しません．",
+                  "The division among pairs of atoms is therefore not reliable, and COOP and COHP are not shown."))
+    return tr("", " ").join(out)
 
 
 def sum_rule_checks(nelec, n_states, lowdin_total, sum_icoop, sum_icohp, band_energy):
@@ -412,11 +443,14 @@ def curves(res, arrays, sigma_ev=None, points=None, e_min=None, e_max=None, bond
         lo = None if e_min in (None, "") else float(e_min)
         hi = None if e_max in (None, "") else float(e_max)
     except (TypeError, ValueError):
-        raise CrystalDosError("bad_options", "sigma_ev，points，e_min，e_max は数値で指定してください．")
+        raise CrystalDosError("bad_options", tr("sigma_ev，points，e_min，e_max は数値で指定してください．",
+                                                "sigma_ev, points, e_min and e_max must be numbers."))
     if not (np.isfinite(sigma) and 0.01 <= sigma <= 5.0):
-        raise CrystalDosError("bad_options", "ガウス関数の幅 σ は 0.01 から 5 eV の間にしてください．")
+        raise CrystalDosError("bad_options", tr("ガウス関数の幅 σ は 0.01 から 5 eV の間にしてください．",
+                                                "The width σ of the Gaussian functions must be between 0.01 and 5 eV."))
     if not 50 <= npts <= 10000:
-        raise CrystalDosError("bad_options", "点の数（points）は 50 から 10000 の間にしてください．")
+        raise CrystalDosError("bad_options", tr("点の数（points）は 50 から 10000 の間にしてください．",
+                                                "The number of points must be between 50 and 10000."))
     e = np.asarray(arrays["e_ev"], float)
     w = np.asarray(arrays["w"], float)
     occ = np.asarray(arrays["occ"], float)
@@ -424,7 +458,8 @@ def curves(res, arrays, sigma_ev=None, points=None, e_min=None, e_max=None, bond
     lo = float(np.nanmin(e) - pad) if lo is None else lo
     hi = float(np.nanmax(e) + pad) if hi is None else hi
     if not (np.isfinite(lo) and np.isfinite(hi)) or lo >= hi:
-        raise CrystalDosError("bad_options", "エネルギーの範囲は 最小 < 最大 にしてください．")
+        raise CrystalDosError("bad_options", tr("エネルギーの範囲は 最小 < 最大 にしてください．",
+                                                "The minimum of the energy range must be smaller than the maximum."))
     grid = np.linspace(lo, hi, npts)
     # only states within reach of the window
     flat_e = e.ravel()
@@ -442,7 +477,8 @@ def curves(res, arrays, sigma_ev=None, points=None, e_min=None, e_max=None, bond
     if bond not in (None, ""):
         keys = [b["key"] for b in res["bonds"]]
         if bond not in keys:
-            raise CrystalDosError("bad_options", f"原子の組「{bond}」はありません（{', '.join(keys) or 'なし'}）．")
+            raise CrystalDosError("bad_options", tr(f"原子の組「{bond}」はありません（{', '.join(keys) or 'なし'}）．",
+                                                    f"There is no pair of atoms '{bond}' (available: {', '.join(keys) or 'none'})."))
         i = keys.index(bond)
         cw = np.asarray(arrays["coop_w"][i]).ravel()[keep]
         hw = np.asarray(arrays["cohp_w"][i]).ravel()[keep]

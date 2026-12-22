@@ -7,6 +7,8 @@ Options:
   --workspace PATH  folder for the results in this run (overrides the folder chosen in
                     the page; default: the saved setting, else ~/OrbiTUS; or $ORBITUS_WORKSPACE)
   --settings FILE   settings file (default: see orbitus/settings.py; or $ORBITUS_SETTINGS)
+  --lang ja|en      interface language in this run (default: $ORBITUS_LANG, else the language
+                    chosen in the page, else that of the edition; see orbitus/i18n.py)
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import os
 import sys
 import threading
 import time
+
+from . import i18n
 
 
 def _prewarm():
@@ -45,6 +49,8 @@ def main(argv=None):
                    help="folder for the results in this run (fixed; default: the folder chosen in the app, else ~/OrbiTUS)")
     p.add_argument("--settings", default=None, metavar="FILE",
                    help="settings file (default: the per-user settings.json of OrbiTUS)")
+    p.add_argument("--lang", default=None, choices=i18n.LANGUAGES, type=lambda v: i18n.normalize(v) or v,
+                   help="interface language in this run (default: the one chosen in the app, else that of the edition)")
     p.add_argument("--self-test", default=None, metavar="DIR",
                    help="run the page's self-test scenario, write DIR/report.json and exit (0 ok, 1 failed, 2 timeout)")
     p.add_argument("--self-test-timeout", type=float, default=480.0, metavar="S",
@@ -75,13 +81,13 @@ def main(argv=None):
     from . import server
     try:
         httpd, _ = server.serve_in_thread(args.port, args.workspace, selftest,
-                                          os.environ.get("ORBITUS_SETTINGS") if args.settings else None)
+                                          os.environ.get("ORBITUS_SETTINGS") if args.settings else None,
+                                          language=args.lang, prewarm=_prewarm)
     except OSError as exc:
         print(f"OrbiTUS: cannot listen on 127.0.0.1:{args.port}: {exc}", file=sys.stderr)
         if selftest:
             selftest.fail([f"cannot listen: {exc}"])
         return 2
-    threading.Thread(target=_prewarm, daemon=True, name="prewarm").start()
     url = server.url_of(httpd) + ("?selftest=1" if selftest else "")
     if selftest:
         selftest.log(f"serving {url}")

@@ -16,26 +16,31 @@ import os
 import time
 
 from ..errors import ApiError
+from ..i18n import Text, localize, plural, tr
 from ..jobkinds import JobKind, register
 from ..registry import register_estimator, register_export, register_settings_check
 
 # ================================================================ validation
 # fn(app, structure, settings, options) -> payload extras (server process)
 
-_ONE_ATOM = {"optimize": "構造緩和", "vibration": "振動解析", "modiagram": "分子軌道ダイアグラム"}
+_ONE_ATOM = {"optimize": Text("構造緩和", "A geometry optimization"), "vibration": Text("振動解析", "A vibrational analysis"),
+             "modiagram": Text("分子軌道ダイアグラム", "An MO diagram")}
 
 
 def _needs_molecule(app, kind):
     if len(app.session.symbols) == 1:
-        raise ApiError(400, "needs_molecule", f"原子 1 個では{_ONE_ATOM[kind]}はできません．SCF 計算を使ってください．")
+        raise ApiError(400, "needs_molecule", tr(f"原子 1 個では{_ONE_ATOM[kind]}はできません．SCF 計算を使ってください．",
+                                                 f"{_ONE_ATOM[kind]} is not possible for a single atom. "
+                                                 "Use the SCF calculation (① Calculate energy levels)."))
 
 
 def validate_optimize(app, structure, st, opts):
     _needs_molecule(app, "optimize")
     try:
         return {"max_steps": max(1, min(1000, int(opts.get("max_steps", 100))))}
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "最大ステップ数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("最大ステップ数は整数で指定してください．",
+                                              "The maximum number of steps must be an integer."))
 
 
 def validate_vibration(app, structure, st, opts):
@@ -43,22 +48,27 @@ def validate_vibration(app, structure, st, opts):
     _needs_molecule(app, "vibration")
     if options.is_correlated(st):
         from ..engine.calc import POSTHF_HESSIAN_MESSAGE
-        raise ApiError(400, "posthf_hessian", POSTHF_HESSIAN_MESSAGE)
+        raise ApiError(400, "posthf_hessian", str(POSTHF_HESSIAN_MESSAGE))
     if options.resolve_method(st) == "rohf":
-        raise ApiError(400, "rohf_hessian",
-                       "制限開殻 (ROHF / ROKS) では振動解析（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．")
+        from ..engine.calc import ROHF_HESSIAN_MESSAGE
+        raise ApiError(400, "rohf_hessian", str(ROHF_HESSIAN_MESSAGE))
     return {}
 
 
 def validate_modiagram(app, structure, st, opts):
     _needs_molecule(app, "modiagram")
     if st["method"] == "unrestricted":
+        # "Automatic" is unrestricted for open shells (options.resolve_method)
+        fix = (tr("方法を「自動」か「制限」にしてください．", "Set the method to \"Automatic\" or \"Restricted\".") if st["spin"] == 0
+               else tr("方法を「制限」にしてください．", "Set the method to \"Restricted\"."))
         raise ApiError(400, "needs_restricted",
-                       "分子軌道ダイアグラムは制限法（RHF / RKS，開殻は ROHF / ROKS）でしか描けません．計算方法を「自動」か「制限」にしてください．")
+                       tr("分子軌道ダイアグラムは制限法 (閉殻は RHF / RKS，開殻は ROHF / ROKS) の計算でのみ使えます．",
+                          "The MO diagram is available only for restricted calculations (RHF / RKS; ROHF / ROKS for open shells). ")
+                       + fix)
     extra = {"left": str(opts.get("left") or ""), "right": str(opts.get("right") or "")}
     from ..engine import modiagram
     if bool(extra["left"]) != bool(extra["right"]):
-        raise ApiError(400, "bad_fragment", "左右のフラグメントは両方とも指定するか，両方とも空にしてください．")
+        raise ApiError(400, "bad_fragment", str(modiagram.BOTH_FRAGMENTS_MESSAGE))
     symbols = app.session.symbols
     try:
         if extra["left"]:
@@ -66,7 +76,7 @@ def validate_modiagram(app, structure, st, opts):
         elif modiagram.default_fragments(symbols) is None:
             raise modiagram.DiagramError(
                 "bad_fragment",
-                "フラグメントの分け方を自動では決められません．左右のフラグメントを化学式で指定してください（例: 左 CH3，右 OH）．")
+                str(modiagram.NO_GUESS_MESSAGE))
         # 0.3 (SY): CrystOD's own point-group detection can disagree with itself (S6 / Th complexes)
         modiagram.check_symmetry(symbols, app.session.coords, app.session.load_options.get("tolerance", 0.1))
     except modiagram.DiagramError as e:
@@ -82,7 +92,9 @@ def validate_scan(app, structure, st, opts):
     n = len(app.session.symbols)
     if n != 2:
         raise ApiError(400, "needs_diatomic",
-                       f"結合長の走査は原子 2 個の分子（H2，O2，CO など）だけでできます．この分子の原子は {n} 個です．")
+                       tr(f"結合長の走査は原子 2 個の分子（H2，O2，CO など）だけでできます．この分子の原子は {n} 個です．",
+                          f"The bond length scan is available only for molecules of two atoms (H2, O2, CO, …). "
+                          f"This molecule has {n} {plural(n, 'atom', 'atoms')}."))
     return scan_options(opts)
 
 
@@ -95,12 +107,15 @@ def scan_options(opts):
         n_points = int(n_raw)
         if isinstance(n_raw, float) and n_raw != n_points:
             raise ValueError
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "r_min，r_max は数値，n_points は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("r_min，r_max は数値，n_points は整数で指定してください．",
+                                              "r_min and r_max must be numbers, and n_points must be an integer."))
     if not (np.isfinite(r_min) and np.isfinite(r_max) and 0.2 <= r_min < r_max <= 10.0):
-        raise ApiError(400, "bad_options", "結合長の範囲は 0.2 Å ≦ 最小 < 最大 ≦ 10 Å にしてください．")
+        raise ApiError(400, "bad_options", tr("結合長の範囲は 0.2 Å ≦ 最小 < 最大 ≦ 10 Å にしてください．",
+                                              "The range of the bond length must satisfy 0.2 Å ≤ minimum < maximum ≤ 10 Å."))
     if not 3 <= n_points <= 101:
-        raise ApiError(400, "bad_options", "点の数は 3 から 101 の間にしてください．")
+        raise ApiError(400, "bad_options", tr("点の数は 3 から 101 の間にしてください．",
+                                              "The number of points must be between 3 and 101."))
     return {"r_min": r_min, "r_max": r_max, "n_points": n_points}
 
 
@@ -109,7 +124,7 @@ def scan_options(opts):
 def check_molecule_settings(app, structure, st):
     """Parity of electrons and spin, basis data for every element, functional available."""
     from ..engine import options
-    from ..engine.calc import _basis_has
+    from ..engine.calc import _basis_has, missing_basis_message
     s = app.session
     try:
         options.check_electrons(s.symbols, st)
@@ -117,10 +132,11 @@ def check_molecule_settings(app, structure, st):
         raise ApiError(400, e.code, e.message, e.detail)
     missing = [el for el in sorted(set(s.symbols)) if not _basis_has(st["basis"], el)]
     if missing:
-        raise ApiError(400, "bad_basis",
-                       f"基底「{st['basis']}」には元素 {', '.join(missing)} のデータがありません．別の基底を選んでください．")
+        raise ApiError(400, "bad_basis", missing_basis_message(st["basis"], missing))
     if st["theory"] == "dft" and not options.xc_available(st["xc"]):
-        raise ApiError(400, "bad_xc", f"汎関数「{st['xc']}」はこのバージョンの PySCF では使えません．別の汎関数を選んでください．")
+        raise ApiError(400, "bad_xc", tr(f"汎関数「{st['xc']}」はこのバージョンの PySCF では使えません．別の汎関数を選んでください．",
+                                         f"The functional '{st['xc']}' is not available in this version of PySCF. "
+                                         "Choose another functional."))
 
 
 def estimate_molecule(app, body):
@@ -147,7 +163,7 @@ def estimate_molecule(app, body):
     sc = body.get("scan") or {}
     try:
         n_scan = max(3, min(101, int(sc.get("n_points", 21)))) if isinstance(sc, dict) else 21
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n_scan = 21
     cost, hint, secs = options.cost_summary(nao, len(s.symbols), st, int(mol.nelectron), n_scan, request=body)
     return {"nao": nao, "n_electrons": int(mol.nelectron), "ok": True, "message": "", "cost": cost,
@@ -183,12 +199,14 @@ def run_optimize(payload, emit):
     symbols, settings = payload["symbols"], payload["settings"]
     opt = calc.optimize(symbols, payload["coords"], settings, payload.get("sym") or {}, payload["tolerance"],
                         payload["symmetrize"], payload.get("max_steps", 100), emit)
-    emit("stage", text="緩和した構造の点群を判定し，標準の向きにそろえています…")
+    emit("stage", text=tr("緩和した構造の点群を判定し，標準の向きにそろえています…",
+                          "Determining the point group of the optimized structure and turning it to the standard orientation…"))
     working, pg, sym2 = symmetry.analyze(symbols, opt["final_coords"], payload["tolerance"],
                                          payload["symmetrize"])
     emit("log", text=f"final structure: point group {pg['schoenflies']}, symmetrisation shift {pg['max_shift']:.2e} A")
     res, arrays, _, _ = calc.single_point(symbols, working, settings, sym2, emit)
-    out = {"opt": opt, "final": {"coords": working, "point_group": pg, "sym": sym2},
+    # plain strings in what a worker returns (the note of the point group is a Text)
+    out = {"opt": opt, "final": {"coords": working, "point_group": localize(pg), "sym": sym2},
            "scf": res, "arrays": arrays}
     opt.pop("final_coords", None)
     return out
@@ -196,7 +214,8 @@ def run_optimize(payload, emit):
 
 def run_modiagram(payload, emit):
     from ..engine import modiagram
-    emit("stage", text="CrystOD で分子軌道ダイアグラムを作成中（SCF を 3 回計算します）…")
+    emit("stage", text=tr("CrystOD で分子軌道ダイアグラムを作成中（SCF を 3 回計算します）…",
+                          "Making the MO diagram with CrystOD (three SCF calculations)…"))
     md = modiagram.run(payload["symbols"], payload["coords"], payload["settings"], payload.get("tolerance", 0.1),
                        payload.get("left", ""), payload.get("right", ""))
     return {"modiagram": md}
@@ -289,23 +308,33 @@ def apply_optimize(session, out, revision):
                         f"E = {out['scf']['e_tot_ha']:.10f} Ha (Angstrom)")
         saved = path
     except OSError as exc:
-        out["opt"].setdefault("notes", []).append(f"{path} を保存できませんでした: {exc}")
+        out["opt"].setdefault("notes", []).append(tr(f"{path} を保存できませんでした: {exc}",
+                                                      f"{path} could not be saved: {exc}"))
     notes = list(out["opt"].get("notes", []))
     if corr:
-        notes.append(f"構造は HF（{out['scf']['method_label']}）のエネルギー面で緩和しました"
-                     f"（授業の calc_pyscf_relax.py と同じ）．各ステップのエネルギーは HF の値です．"
-                     f"最後の構造で {corr['label']} のエネルギーを計算しました．")
+        notes.append(tr(f"構造は HF（{out['scf']['method_label']}）のエネルギー面で緩和しました"
+                        f"（授業の calc_pyscf_relax.py と同じ）．各ステップのエネルギーは HF の値です．"
+                        f"最後の構造で {corr['label']} のエネルギーを計算しました．",
+                        f"The structure was optimized on the HF ({out['scf']['method_label']}) energy surface "
+                        f"(as in calc_pyscf_relax.py of the course). The energy of each step is the HF value. "
+                        f"The {corr['label']} energy was calculated at the final structure."))
     if not out["opt"]["converged"]:
-        notes.insert(0, "最大ステップ数までに構造緩和が収束しませんでした．最後の構造を表示しています．"
-                        "もう一度構造緩和を実行すると続きから計算できます．")
+        notes.insert(0, tr("最大ステップ数までに構造緩和が収束しませんでした．最後の構造を表示しています．"
+                           "もう一度構造緩和を実行すると続きから計算できます．",
+                           "The geometry optimization did not converge within the maximum number of steps. "
+                           "The last structure is shown. Run the geometry optimization again to continue from it."))
     shift = out["opt"].get("max_shift_a")
     if (out["opt"]["converged"] and shift is not None and shift < 0.02
-            and any(w.startswith("結合でつながっていない") for w in structure.get("warnings") or [])):
+            and xyzio.n_connected_parts(session.symbols, session.coords) > 1):
         # weakly bound complexes: the surface is so flat that the default criteria are met far from
         # the minimum (B3LYP Ar2 stops at its 3.9 Å start, the curve's minimum is near 3.55 Å)
-        notes.append(f"原子がほとんど動かずに（いちばん大きく動いた原子で {shift:.3f} Å）収束しました．"
-                     "分子どうしの弱い結合では，エネルギーの面が平らなため，ほんとうの極小から離れたままでも"
-                     "収束の条件を満たすことがあります．⑤ 走査で分子どうしの距離を変えて，エネルギーの曲線で極小を確かめてください．")
+        notes.append(tr(f"原子がほとんど動かずに（いちばん大きく動いた原子で {shift:.3f} Å）収束しました．"
+                        "分子どうしの弱い結合では，エネルギーの面が平らなため，ほんとうの極小から離れたままでも"
+                        "収束の条件を満たすことがあります．⑤ 走査で分子どうしの距離を変えて，エネルギーの曲線で極小を確かめてください．",
+                        f"The optimization converged with almost no movement of the atoms (largest shift of an atom: {shift:.3f} Å). "
+                        "For weak bonds between molecules the energy surface is so flat that the convergence criteria can be met "
+                        "even far from the true minimum. Vary the distance between the molecules with ⑤ Scan and check the "
+                        "minimum on the energy curve."))
     res = {
         "converged": out["opt"]["converged"],
         "n_steps": len(out["opt"]["trajectory"]),
@@ -352,7 +381,8 @@ def export_structure_xyz(app, body):
     from ..engine import xyzio
     s = app.session
     if s.structure_kind != "molecule":
-        raise ApiError(400, "wrong_structure_kind", "この書き出しは分子でだけ使えます（結晶は CIF か POSCAR で保存してください）．")
+        raise ApiError(400, "wrong_structure_kind", tr("この書き出しは分子でだけ使えます（結晶は CIF か POSCAR で保存してください）．",
+                                                       "This export is available only for molecules (save a crystal as CIF or POSCAR)."))
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-structure.xyz")
     pg = s.structure["point_group"]["schoenflies"]
     xyzio.write_xyz(path, s.symbols, s.coords,
@@ -393,15 +423,16 @@ def export_vibration_xyz(app, body):
     s = app.session
     vib = s.results["vibration"]
     if not vib or vib.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "振動解析の結果がありません．先に振動解析を実行してください．")
+        raise ApiError(404, "no_result", tr("振動解析の結果がありません．先に振動解析を実行してください．",
+                                            "There is no result of a vibrational analysis. Run ③ Vibrational analysis first."))
     mode = app._int(body.get("mode"), "mode")
     if not 0 <= mode < len(vib["modes"]):
-        raise ApiError(400, "bad_options", "振動モードの番号が範囲外です．")
+        raise ApiError(400, "bad_options", tr("振動モードの番号が範囲外です．", "The number of the normal mode is out of range."))
     frames = max(4, min(200, app._int(body.get("frames", 32), "frames")))
     try:
         amp = float(body.get("amplitude", 0.25))
     except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "振幅は数値で指定してください．")
+        raise ApiError(400, "bad_options", tr("振幅は数値で指定してください．", "The amplitude must be a number."))
     m = vib["modes"][mode]
     d = np.asarray(m["displacements"], float)
     freq = m["freq_cm"]
@@ -420,7 +451,8 @@ def export_modiagram_html(app, body):
     s = app.session
     md = s.results["modiagram"]
     if not md or md.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "分子軌道ダイアグラムがありません．先に作成してください．")
+        raise ApiError(404, "no_result", tr("分子軌道ダイアグラムがありません．先に作成してください．",
+                                            "There is no MO diagram. Create it first."))
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-MO_diagram.html")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(md["html"])
@@ -445,7 +477,8 @@ def export_dos_csv(app, body):
 def export_scan_csv(app, body):
     s = app.session
     if not s.results["scans"]:
-        raise ApiError(404, "no_result", "走査の結果がありません．先に ⑤ 走査を実行してください．")
+        raise ApiError(404, "no_result", tr("走査の結果がありません．先に ⑤ 走査を実行してください．",
+                                            "There is no scan result. Run ⑤ Scan first."))
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-scan.csv")
     from .reaction import scan_csv_text     # 0.2.3 columns for diatomic scans, extended otherwise
     with s.lock:
@@ -461,7 +494,8 @@ def export_figure_png(app, body):
     s = app.session
     fig = body.get("name")
     if not isinstance(fig, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", fig):
-        raise ApiError(400, "bad_options", "図の名前は英数字，-，_ の 40 文字以内にしてください．")
+        raise ApiError(400, "bad_options", tr("図の名前は英数字，-，_ の 40 文字以内にしてください．",
+                                              "The name of a figure may contain only letters, digits, - and _ (at most 40 characters)."))
     png = _decode_png(body.get("data"))
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-{fig}.png")
     with open(path, "wb") as f:

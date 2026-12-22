@@ -1,5 +1,5 @@
 // Centre: 3D viewer toolbar, start screen, orbital and vibration overlays.
-import { S, t } from './strings.js';
+import { S, t, COMMA } from './strings.js';
 import { h, esc, fmt, labelHtml, safeHtml } from './format.js';
 import { state, on, staleReason } from './store.js';
 import { ctx, orbView, vibView, clearOrbital, fetchOrbital, stopVibration, exportFile, loadExample } from './actions.js';
@@ -219,7 +219,7 @@ function renderOrbital(st) {
   const isLumo = scf.lumo && scf.lumo.channel === sel.channel && scf.lumo.index === sel.index;
   el.ocTag.hidden = !(isHomo || isLumo);
   el.ocTag.textContent = isHomo ? S.homo : isLumo ? S.lumo : '';
-  el.ocMeta.textContent = `${fmt(o.energy_ev, 4)} eV (${fmt(o.energy_ha, 6)} Hartree)，${S.occupation} ${fmt(o.occ, o.occ % 1 ? 3 : 0)}`;
+  el.ocMeta.textContent = `${fmt(o.energy_ev, 4)} eV (${fmt(o.energy_ha, 6)} Hartree)${COMMA}${S.occupation} ${fmt(o.occ, o.occ % 1 ? 3 : 0)}`;
   const stale = staleReason(scf);
   el.ocStale.textContent = stale === 'settings' ? S.staleSettings : '';
 }
@@ -238,7 +238,7 @@ function renderVib(st) {
   const act = [];
   if (m.ir_active !== null && m.ir_active !== undefined) act.push(m.ir_active ? S.irActive : S.irInactive);
   if (m.raman_active !== null && m.raman_active !== undefined) act.push(m.raman_active ? S.ramanActive : S.ramanInactive);
-  el.vcMeta.textContent = `${freq} cm⁻¹，hν̃ = ${fmt(m.energy_ev, 4)} eV${act.length ? '，' + act.join('，') : ''}`;
+  el.vcMeta.textContent = `${freq} cm⁻¹${COMMA}hν̃ = ${fmt(m.energy_ev, 4)} eV${act.length ? COMMA + act.join(COMMA) : ''}`;
   el.playBtn.textContent = vibView.playing ? S.pause : S.play;
   const stale = staleReason(vib);
   el.vcStale.textContent = stale === 'structure' ? S.staleStructure : stale === 'settings' ? S.staleSettings : '';

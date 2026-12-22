@@ -31,24 +31,25 @@ registerSelfTest({
     await waitFor(() => $('#page-levels .cas-pick') && !$('#page-levels .pick-slot').hidden, 5000, 'selection bar');
     check(state.tab === 'levels', `tab ${state.tab}`);
     const bar = $('#page-levels .cas-pick');
-    const clear = $$('#page-levels .cas-pick button').find((x) => x.textContent === '選択を消す');
-    clear.click();
+    // the counts of the bar in any language: data-nel, data-ncas, data-ndet of .cas-pick-status
+    const count = () => { const d = $('.cas-pick-status', bar).dataset; return `${d.nel},${d.ncas},${d.ndet}`; };
+    $('button[data-act="clear"]', bar).click();
     await sleep(80);
-    check(bar.textContent.indexOf('CAS(0 電子，0 軌道)') >= 0, `after clear: ${bar.textContent.slice(0, 80)}`);
+    check(count() === '0,0,0', `after clear: ${count()} ${bar.textContent.slice(0, 80)}`);
     const hit = (i) => $(`#page-levels svg.lvl-svg rect.hit[data-idx="${i}"]`);
     check(hit(homo) && hit(homo + 1), 'HOMO / LUMO bars not on screen');
     clickSvg(hit(homo));
     await sleep(80);
     clickSvg(hit(homo + 1));
-    await waitFor(() => bar.textContent.indexOf('CAS(2 電子，2 軌道)') >= 0, 3000, 'CAS(2,2) in the bar');
+    await waitFor(() => count().startsWith('2,2,'), 3000, 'CAS(2,2) in the bar');
     check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'two highlighted levels');
-    check(bar.textContent.indexOf('行列式 4 個') >= 0, `determinants: ${bar.textContent}`);
+    check(count() === '2,2,4' && T.textIs(bar, 'casDet', { n: 4 }), `determinants: ${count()} ${bar.textContent}`);
     // 「形を見る」 shows the HOMO without changing the selection
     const eye = $(`#page-levels svg.lvl-svg circle.hit-eye[data-idx="${homo}"]`);
-    check(eye, 'no 「形を見る」 button');
+    check(eye, 'no show-shape button');
     clickSvg(eye);
     await waitFor(() => state.orbital && state.orbital.index === homo && !orbView.loading, 8000, 'HOMO shown');
-    check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'selection kept after 形を見る');
+    check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'selection kept after showing the shape');
     const run = $('#page-levels .cas-run');
     check(run && !run.disabled, 'run button disabled');
     const prev = state.job ? state.job.id : null;

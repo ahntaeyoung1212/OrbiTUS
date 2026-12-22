@@ -15,6 +15,8 @@ import re
 
 import numpy as np
 
+from ..i18n import Text, plural, tr
+
 HARTREE_TO_EV = 27.211386245988
 
 ELEMENTS = [
@@ -66,14 +68,15 @@ def ascii_text(text: str) -> str:
 
 
 class StructureError(ValueError):
-    """A structure file that cannot be read. The message is Japanese."""
+    """A structure file that cannot be read. The message is in the current language."""
 
 
 def normalize_element(symbol: str) -> str:
     """'h' -> 'H', 'CL' -> 'Cl', 'C1' -> 'C' (labels with numbers), 'D' -> 'H'."""
     m = re.match(r"([A-Za-z]{1,2})", symbol.strip())
     if not m:
-        raise StructureError(f"元素記号「{symbol}」を読めません．")
+        raise StructureError(tr(f"元素記号「{symbol}」を読めません．",
+            f"The element symbol '{symbol}' cannot be read."))
     s = m.group(1)
     cand = s[0].upper() + s[1:].lower()
     if cand in Z_OF:
@@ -82,7 +85,8 @@ def normalize_element(symbol: str) -> str:
         return s[0].upper()
     if cand in ("D", "T"):
         return "H"
-    raise StructureError(f"元素記号「{symbol}」を読めません．")
+    raise StructureError(tr(f"元素記号「{symbol}」を読めません．",
+            f"The element symbol '{symbol}' cannot be read."))
 
 
 def _parse_xyz(text: str):
@@ -90,33 +94,41 @@ def _parse_xyz(text: str):
     while lines and not lines[0].strip():
         lines.pop(0)
     if not lines:
-        raise StructureError("ファイルが空です．")
+        raise StructureError(tr("ファイルが空です．",
+            "The file is empty."))
     try:
         natoms = int(lines[0].split()[0])
     except (ValueError, IndexError):
         raise StructureError(
-            "XYZ ファイルの 1 行目は原子の数でなければなりません"
-            f"（読んだ内容: 「{lines[0].strip()[:40]}」）．")
+            tr("XYZ ファイルの 1 行目は原子の数でなければなりません"
+               f"（読んだ内容: 「{lines[0].strip()[:40]}」）．",
+               f"Line 1 of an XYZ file must be the number of atoms (found: '{lines[0].strip()[:40]}')."))
     if natoms <= 0:
-        raise StructureError(f"1 行目の原子数が {natoms} です．1 以上にしてください．")
+        raise StructureError(tr(f"1 行目の原子数が {natoms} です．1 以上にしてください．",
+            f"The number of atoms on line 1 is {natoms}. It must be 1 or more."))
     atom_lines = lines[2:2 + natoms]
     if len(atom_lines) < natoms:
         raise StructureError(
-            f"1 行目では原子が {natoms} 個とされていますが，座標の行が {len(atom_lines)} 行しかありません．")
+            tr(f"1 行目では原子が {natoms} 個とされていますが，座標の行が {len(atom_lines)} 行しかありません．",
+               f"Line 1 says {natoms} {plural(natoms, 'atom', 'atoms')}, but there {plural(len(atom_lines), 'is', 'are')} only "
+               f"{len(atom_lines)} {plural(len(atom_lines), 'line', 'lines')} of coordinates."))
     symbols, coords = [], []
     for n, line in enumerate(atom_lines, start=3):
         fields = line.split()
         if len(fields) < 4:
-            raise StructureError(f"{n} 行目は「元素 x y z」の形でなければなりません（読んだ内容: 「{line.strip()[:40]}」）．")
+            raise StructureError(tr(f"{n} 行目は「元素 x y z」の形でなければなりません（読んだ内容: 「{line.strip()[:40]}」）．",
+                                    f"Line {n} must have the form 'element x y z' (found: '{line.strip()[:40]}')."))
         try:
             xyz = [float(v.replace("D", "E").replace("d", "e")) for v in fields[1:4]]
         except ValueError:
-            raise StructureError(f"{n} 行目の座標が数値ではありません（読んだ内容: 「{line.strip()[:40]}」）．")
+            raise StructureError(tr(f"{n} 行目の座標が数値ではありません（読んだ内容: 「{line.strip()[:40]}」）．",
+                                    f"The coordinates on line {n} are not numbers (found: '{line.strip()[:40]}')."))
         el = fields[0]
         if el.isdigit():
             z = int(el)
             if not 0 < z < len(ELEMENTS):
-                raise StructureError(f"{n} 行目の原子番号 {el} は扱えません．")
+                raise StructureError(tr(f"{n} 行目の原子番号 {el} は扱えません．",
+            f"The atomic number {el} on line {n} is not supported."))
             el = ELEMENTS[z]
         symbols.append(normalize_element(el))
         coords.append(xyz)
@@ -127,9 +139,11 @@ def _parse_xyz(text: str):
 def _parse_sdf(text: str):
     lines = text.splitlines()
     if len(lines) < 5:
-        raise StructureError("SDF ファイルが短すぎます（ヘッダー 3 行，カウント行，原子の行が必要です）．")
+        raise StructureError(tr("SDF ファイルが短すぎます（ヘッダー 3 行，カウント行，原子の行が必要です）．",
+            "The SDF file is too short (it needs 3 header lines, the counts line and the atom lines)."))
     if "V3000" in lines[3]:
-        raise StructureError("V3000 形式の SDF には対応していません．PubChem の「3D Conformer」の SDF（V2000）を使ってください．")
+        raise StructureError(tr("V3000 形式の SDF には対応していません．PubChem の「3D Conformer」の SDF（V2000）を使ってください．",
+            "SDF files in the V3000 format are not supported. Use the '3D Conformer' SDF of PubChem (V2000)."))
     counts = lines[3]
     try:
         natoms = int(counts[0:3]) if counts[0:3].strip() else int(counts.split()[0])
@@ -137,21 +151,26 @@ def _parse_sdf(text: str):
         try:
             natoms = int(counts.split()[0])
         except (ValueError, IndexError):
-            raise StructureError("SDF ファイルの 4 行目から原子の数を読めません．V2000 形式の SDF ですか？")
+            raise StructureError(tr("SDF ファイルの 4 行目から原子の数を読めません．V2000 形式の SDF ですか？",
+            "The number of atoms cannot be read from line 4 of the SDF file. Is it an SDF file in the V2000 format?"))
     if natoms <= 0:
-        raise StructureError(f"SDF ファイルの原子数が {natoms} です．")
+        raise StructureError(tr(f"SDF ファイルの原子数が {natoms} です．",
+            f"The number of atoms in the SDF file is {natoms}."))
     atom_lines = lines[4:4 + natoms]
     if len(atom_lines) < natoms:
-        raise StructureError(f"SDF ファイルの原子は {natoms} 個とされていますが，原子の行が足りません．")
+        raise StructureError(tr(f"SDF ファイルの原子は {natoms} 個とされていますが，原子の行が足りません．",
+            f"The SDF file should have {natoms} {plural(natoms, 'atom', 'atoms')}, but atom lines are missing."))
     symbols, coords = [], []
     for n, line in enumerate(atom_lines, start=5):
         fields = line.split()
         if len(fields) < 4:
-            raise StructureError(f"SDF ファイルの {n} 行目を読めません．")
+            raise StructureError(tr(f"SDF ファイルの {n} 行目を読めません．",
+            f"Line {n} of the SDF file cannot be read."))
         try:
             xyz = [float(fields[0]), float(fields[1]), float(fields[2])]
         except ValueError:
-            raise StructureError(f"SDF ファイルの {n} 行目の座標が数値ではありません．")
+            raise StructureError(tr(f"SDF ファイルの {n} 行目の座標が数値ではありません．",
+            f"The coordinates on line {n} of the SDF file are not numbers."))
         symbols.append(normalize_element(fields[3]))
         coords.append(xyz)
     return symbols, np.array(coords, dtype=float), lines[0].strip()
@@ -172,14 +191,16 @@ def looks_like_sdf(text: str, filename: str = "") -> bool:
 def parse_structure(text: str, filename: str = ""):
     """Read XYZ or SDF/MOL V2000 text. Returns ``(symbols, coords (n,3) Å, comment)``."""
     if text is None or not text.strip():
-        raise StructureError("ファイルが空です．")
+        raise StructureError(tr("ファイルが空です．",
+            "The file is empty."))
     text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿")
     if looks_like_sdf(text, filename):
         symbols, coords, comment = _parse_sdf(text)
     else:
         symbols, coords, comment = _parse_xyz(text)
     if not np.all(np.isfinite(coords)):
-        raise StructureError("座標に数値でない値（nan，inf）が含まれています．")
+        raise StructureError(tr("座標に数値でない値（nan，inf）が含まれています．",
+            "The coordinates contain values that are not numbers (nan, inf)."))
     return symbols, coords, comment
 
 
@@ -286,7 +307,24 @@ def suggested_spin(symbols, charge: int = 0) -> int:
     return nel % 2
 
 
-def geometry_warnings(symbols, coords) -> list[str]:
+def n_connected_parts(symbols, coords) -> int:
+    """Number of parts of the structure that no bond connects (1 for one molecule)."""
+    n = len(symbols)
+    bonds, _ = bonds_and_angles(symbols, coords)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for b in bonds:
+        parent[find(b["i"])] = find(b["j"])
+    return len({find(a) for a in range(n)})
+
+
+def geometry_warnings(symbols, coords) -> list[Text]:
+    """Notes on a structure. ``Text``, not str: a structure outlives a change of the language."""
     coords = np.asarray(coords, dtype=float)
     out = []
     n = len(symbols)
@@ -295,22 +333,16 @@ def geometry_warnings(symbols, coords) -> list[str]:
         d[np.diag_indices(n)] = np.inf
         if d.min() < 0.5:
             i, j = np.unravel_index(int(np.argmin(d)), d.shape)
-            out.append(f"原子 {i + 1}（{symbols[i]}）と原子 {j + 1}（{symbols[j]}）が {d.min():.2f} Å しか離れていません．"
-                       "座標の単位（Å）を確認してください．")
-        bonds, _ = bonds_and_angles(symbols, coords)
-        # connected components
-        parent = list(range(n))
-
-        def find(a):
-            while parent[a] != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-        for b in bonds:
-            parent[find(b["i"])] = find(b["j"])
-        ncomp = len({find(a) for a in range(n)})
+            out.append(Text(f"原子 {i + 1}（{symbols[i]}）と原子 {j + 1}（{symbols[j]}）が {d.min():.2f} Å しか離れていません．"
+                            "座標の単位（Å）を確認してください．",
+                            f"Atom {i + 1} ({symbols[i]}) and atom {j + 1} ({symbols[j]}) are only {d.min():.2f} Å apart. "
+                            "Check the unit of the coordinates (Å)."))
+        ncomp = n_connected_parts(symbols, coords)
         if ncomp > 1:
-            out.append(f"結合でつながっていない部分が {ncomp} つあります（複数の分子，または原子間距離が長すぎる可能性があります）．")
+            out.append(Text(f"結合でつながっていない部分が {ncomp} つあります（複数の分子，または原子間距離が長すぎる可能性があります）．",
+                            f"The structure has {ncomp} parts that are not connected by bonds (several molecules, or the distances "
+                            "between atoms may be too long)."))
     if n > 60:
-        out.append(f"原子が {n} 個あります．計算に長い時間がかかります．")
+        out.append(Text(f"原子が {n} 個あります．計算に長い時間がかかります．",
+                        f"The structure has {n} atoms. The calculations will take a long time."))
     return out

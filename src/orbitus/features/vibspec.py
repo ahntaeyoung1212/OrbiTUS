@@ -17,12 +17,13 @@ import os
 import time
 
 from ..errors import ApiError
+from ..i18n import Text, tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 
 _M = "orbitus.features.vibspec"
 
-NEEDS_VIB = "先に ③ 振動解析を実行してください．"
+NEEDS_VIB = Text("先に ③ 振動解析を実行してください．", "Run ③ Vibrational analysis first.")
 
 
 # ================================================================ helpers
@@ -30,17 +31,20 @@ NEEDS_VIB = "先に ③ 振動解析を実行してください．"
 def _molecule(app):
     s = app.require_structure()
     if getattr(s, "structure_kind", "molecule") != "molecule":
-        raise ApiError(400, "wrong_structure_kind", "IR・ラマンスペクトルと熱化学量は分子でだけ求められます．")
+        raise ApiError(400, "wrong_structure_kind", tr("IR・ラマンスペクトルと熱化学量は分子でだけ求められます．",
+                          "IR and Raman spectra and thermochemistry are available only for molecules."))
     return s
 
 
-def current_vibration(app, what="この計算"):
-    """(vibration result, stored arrays) of the current structure, or ApiError."""
+def current_vibration(app, what=Text("この計算", "This calculation")):
+    """(vibration result, stored arrays) of the current structure, or ApiError.
+    ``what``: what needs them; begins a sentence in English."""
     s = _molecule(app)
     vib = s.results.get("vibration")
     store = s.store.get("vibration")
     if not vib or vib.get("revision") != s.revision or not isinstance(store, dict):
-        raise ApiError(404, "no_result", f"振動解析の結果がありません．{what}には{NEEDS_VIB}")
+        raise ApiError(404, "no_result", tr(f"振動解析の結果がありません．{what}には{NEEDS_VIB}",
+                          f"There is no vibrational analysis result. {what} needs it. {NEEDS_VIB}"))
     return vib, store
 
 
@@ -68,10 +72,10 @@ def _number(q, key, default):
     raw = q.get(key, default)
     try:
         v = float(raw)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", f"{key} は数値で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr(f"{key} は数値で指定してください．", f"{key} must be a number."))
     if not math.isfinite(v):
-        raise ApiError(400, "bad_options", f"{key} は数値で指定してください．")
+        raise ApiError(400, "bad_options", tr(f"{key} は数値で指定してください．", f"{key} must be a number."))
     return v
 
 
@@ -81,17 +85,23 @@ def validate_raman(app, structure, st, opts):
     from ..engine import options
     s = app.session
     if len(s.symbols) < 2:
-        raise ApiError(400, "needs_molecule", "原子 1 個には振動がないので，ラマン活性は計算できません．")
+        raise ApiError(400, "needs_molecule", tr("原子 1 個には振動がないので，ラマン活性は計算できません．",
+                          "A single atom has no vibrations, so no Raman activity can be calculated."))
     if options.is_correlated(st) or options.resolve_method(st) == "rohf":
-        raise ApiError(400, "needs_vibration", "ラマン活性は HF と DFT（制限・非制限）だけで計算できます．")
-    vib, store = current_vibration(app, "ラマン活性の計算")
+        raise ApiError(400, "needs_vibration", tr("ラマン活性は HF と DFT（制限・非制限）だけで計算できます．",
+                          "Raman activities are available only for HF and DFT (restricted and unrestricted)."))
+    vib, store = current_vibration(app, tr("ラマン活性の計算", "The calculation of Raman activities"))
     if not _same_settings(st, vib.get("settings") or {}):
         raise ApiError(400, "settings_changed",
-                       "計算の設定が振動解析のときと違います．設定を戻すか，③ 振動解析をやり直してから"
-                       "ラマン活性を計算してください．")
+                       tr("計算の設定が振動解析のときと違います．設定を戻すか，③ 振動解析をやり直してから"
+                          "ラマン活性を計算してください．",
+                          "The settings differ from those of the vibrational analysis. Restore them, or run "
+                          "③ Vibrational analysis again, and then calculate the Raman activities."))
     if _solvent_on(st):
         raise ApiError(400, "solvent_unsupported",
-                       "溶媒を考えた計算ではラマン活性はまだ計算できません．溶媒を「なし」にして ③ 振動解析からやり直してください．")
+                       tr("溶媒を考えた計算ではラマン活性はまだ計算できません．溶媒を「なし」にして ③ 振動解析からやり直してください．",
+                          "Raman activities are not available yet for calculations with a solvent. Set the solvent to "
+                          "\"None (gas phase)\" and start again from ③ Vibrational analysis."))
     modes = [{"index": m["index"], "label": m["label"], "irrep": m.get("irrep", ""), "freq_cm": m["freq_cm"]}
              for m in vib["modes"]]
     levels = [list(lv["modes"]) for lv in vib["levels"]]
@@ -104,7 +114,8 @@ def run_raman(payload, emit):
     from ..engine import options, vibspec
     t0 = time.perf_counter()
     st = payload["settings"]
-    emit("stage", text="ラマン活性: 電場をかけた SCF と勾配を 19 回計算します…")
+    emit("stage", text=tr("ラマン活性: 電場をかけた SCF と勾配を 19 回計算します…",
+                          "Raman activity: 19 SCF and gradient calculations in an electric field…"))
     apt, dal, alpha, mu0 = vibspec.raman_finite_field(payload["symbols"], payload["coords"], st, emit=emit)
     nm = np.asarray(payload["norm_mode"], float)
     a2, g2 = vibspec.raman_invariants(dal, nm)
@@ -122,8 +133,10 @@ def run_raman(payload, emit):
     diff = float(np.abs(apt - np.asarray(ref)).max()) if ref is not None else None
     notes = []
     if diff is not None and diff > vibspec.APT_WARN:
-        notes.append(f"自己チェック: 2 つの方法で求めた双極子モーメントの微分が {diff:.1e} a.u. ずれています．"
-                     "SCF の収束が悪い可能性があるので，結果は参考値としてください．")
+        notes.append(tr(f"自己チェック: 2 つの方法で求めた双極子モーメントの微分が {diff:.1e} a.u. ずれています．"
+                        "SCF の収束が悪い可能性があるので，結果は参考値としてください．",
+                        f"Self-check: the dipole moment derivatives from two methods differ by {diff:.1e} a.u. "
+                        "The SCF may be poorly converged, so take the results only as a rough guide."))
     iso = float(np.trace(alpha) / 3)
     au_to_a3 = vibspec.BOHR_A ** 3
     res = {
@@ -178,7 +191,9 @@ def thermo_input(app):
     if len(s.symbols) == 1:
         scf = s.results.get("scf")
         if not scf or scf.get("revision") != s.revision:
-            raise ApiError(404, "no_result", "熱化学量にはエネルギーが必要です．先に ① エネルギー準位を計算してください．")
+            raise ApiError(404, "no_result", tr(
+                "熱化学量にはエネルギーが必要です．先に ① エネルギー準位を計算してください．",
+                "Thermochemistry needs the energy. Run ① Calculate energy levels first."))
         e = scf["e_tot_ha"]          # includes the correlation energy for MP2 / CCSD
         from pyscf.data import elements
         z = elements.charge(s.symbols[0])
@@ -187,10 +202,12 @@ def thermo_input(app):
                "linear": False}
         return inp, {"source": "scf", "settings": scf["settings"], "method_label": scf.get("method_label", ""),
                      "theory_label": scf.get("theory_label")}
-    vib, store = current_vibration(app, "熱化学量")
+    vib, store = current_vibration(app, tr("熱化学量", "Thermochemistry"))
     inp = store.get("thermo_input")
     if not inp:
-        raise ApiError(404, "no_result", f"この振動解析の結果には熱化学量の情報がありません．{NEEDS_VIB}")
+        raise ApiError(404, "no_result", tr(
+            f"この振動解析の結果には熱化学量の情報がありません．{NEEDS_VIB}",
+            f"This vibrational analysis result has no data for thermochemistry. {NEEDS_VIB}"))
     return inp, {"source": "vibration", "settings": vib["settings"], "method_label": vib.get("method_label", ""),
                  "theory_label": vib.get("theory_label")}
 
@@ -235,18 +252,21 @@ def _spectrum_options(body):
     fwhm = _number(body, "fwhm_cm", 20.0)
     scale = _number(body, "scale", 1.0)
     if not 1.0 <= fwhm <= 200.0:
-        raise ApiError(400, "bad_options", "線幅（半値全幅）は 1 から 200 cm⁻¹ の間にしてください．")
+        raise ApiError(400, "bad_options", tr("線幅（半値全幅）は 1 から 200 cm⁻¹ の間にしてください．",
+                                               "The line width (FWHM) must be between 1 and 200 cm⁻¹."))
     if not 0.5 <= scale <= 1.5:
-        raise ApiError(400, "bad_options", "振動数の補正係数は 0.5 から 1.5 の間にしてください．")
+        raise ApiError(400, "bad_options", tr("振動数の補正係数は 0.5 から 1.5 の間にしてください．",
+                                               "The scale factor of the frequencies must be between 0.5 and 1.5."))
     return fwhm, scale
 
 
 def export_ir_csv(app, body):
     from ..engine import vibspec
     s = app.session
-    vib, _ = current_vibration(app, "IR スペクトル")
+    vib, _ = current_vibration(app, tr("IR スペクトル", "The IR spectrum"))
     if not vib.get("ir") or vib["ir"].get("method") in (None, "none"):
-        raise ApiError(404, "no_result", "この振動解析には IR 強度がありません．③ 振動解析をやり直してください．")
+        raise ApiError(404, "no_result", tr("この振動解析には IR 強度がありません．③ 振動解析をやり直してください．",
+                                             "This vibrational analysis has no IR intensities. Run ③ Vibrational analysis again."))
     fwhm, scale = _spectrum_options(body)
     sticks = [{"mode": m["index"], "label": m["label"], "irrep": m.get("irrep", ""), "freq_cm": m["freq_cm"],
                "value": m.get("ir_intensity")} for m in vib["modes"]]
@@ -259,10 +279,11 @@ def export_ir_csv(app, body):
 def export_raman_csv(app, body):
     from ..engine import vibspec
     s = app.require_structure()
-    vib, _ = current_vibration(app, "ラマンスペクトル")
+    vib, _ = current_vibration(app, tr("ラマンスペクトル", "The Raman spectrum"))
     ram = s.results.get("raman")
     if not ram or ram.get("revision") != s.revision or ram.get("vib_id") != vib.get("vib_id"):
-        raise ApiError(404, "no_result", "ラマン活性の結果がありません．先に「ラマン活性を計算」を実行してください．")
+        raise ApiError(404, "no_result", tr("ラマン活性の結果がありません．先に「ラマン活性を計算」を実行してください．",
+                                             "There are no Raman activities. Run \"Calculate Raman activity\" first."))
     fwhm, scale = _spectrum_options(body)
     sticks = [{"mode": m["index"], "label": m["label"], "irrep": m.get("irrep", ""), "freq_cm": m["freq_cm"],
                "value": m["raman_activity"]} for m in ram["modes"]]

@@ -4,6 +4,11 @@
 ;   ISCC.exe /DAppVersion=0.3.0 /DAppSourceDir=<repo>\dist\OrbiTUS /DOutputDir=<repo>\dist packaging\windows\installer.iss
 ; Output: OrbiTUS-<version>-Windows-x64-Setup.exe
 ;
+; English edition: the same call with /DEdition=en and the app folder that holds
+; _internal\orbitus\edition.txt; output OrbiTUS-<version>-en-Windows-x64-Setup.exe. Same AppId
+; and folders, so either edition replaces the other and keeps the settings ([InstallDelete]
+; removes _internal, and with it edition.txt).
+;
 ; Silent install (CI): OrbiTUS-...-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART
 ; This file is UTF-8 with BOM (needed for the Japanese messages). Needs Inno Setup 6.3 or later
 ; (x64compatible architecture identifier).
@@ -29,6 +34,21 @@
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
+#endif
+
+; edition: undefined = standard, "en" = English. The English installer has English as its only
+; language: Setup then speaks English on any Windows and never asks. Its language has a name of
+; its own, because Setup remembers the name for the next update (UsePreviousLanguage): the
+; standard installer does not know "englishedition" and goes back to the language of Windows.
+#ifdef Edition
+  #if Edition != "en"
+    #error Edition must be "en" (or not defined for the standard edition)
+  #endif
+  #define EditionTag "-en"
+  #define EnglishName "englishedition"
+#else
+  #define EditionTag ""
+  #define EnglishName "english"
 #endif
 
 #define AppName "OrbiTUS"
@@ -63,7 +83,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 1809 or later (WebView2 and .NET Framework 4.7.2 for pythonnet)
 MinVersion=10.0.17763
 OutputDir={#OutputDir}
-OutputBaseFilename={#AppName}-{#AppVersion}-Windows-x64-Setup
+OutputBaseFilename={#AppName}-{#AppVersion}{#EditionTag}-Windows-x64-Setup
 SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName} {#AppVersion}
@@ -76,12 +96,16 @@ CloseApplications=yes
 RestartApplications=no
 
 [Languages]
+#ifndef Edition
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
+#endif
+Name: "{#EnglishName}"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
+#ifndef Edition
 japanese.WebView2Missing=OrbiTUS の画面を表示するには「Microsoft Edge WebView2 ランタイム」が必要ですが，このパソコンには見つかりませんでした．%n%nMicrosoft のサイト（%1）から「Evergreen ブートストラップ」をダウンロードしてインストールしてから，OrbiTUS を起動してください．%n%nいまダウンロードのページを開きますか？
-english.WebView2Missing=OrbiTUS needs the Microsoft Edge WebView2 Runtime, which was not found on this PC.%n%nPlease download and install the "Evergreen Bootstrapper" from Microsoft (%1), then start OrbiTUS.%n%nOpen the download page now?
+#endif
+{#EnglishName}.WebView2Missing=OrbiTUS needs the Microsoft Edge WebView2 Runtime, which was not found on this PC.%n%nPlease download and install the "Evergreen Bootstrapper" from Microsoft (%1), then start OrbiTUS.%n%nOpen the download page now?
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

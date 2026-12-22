@@ -16,7 +16,7 @@
 .od-content .od-head { font-size: 14px; margin: 0 0 6px; line-height: 1.5; }
 .od-content .od-head .sub { color: var(--muted); font-size: 13px; }
 .od-content .ctl-row { margin-bottom: 6px; }
-.od-virt-lbl { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.od-virt-lbl { white-space: nowrap; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); }
 .od-virt { height: 28px; font-size: 13px; }
 .od-box { flex: 0 0 auto; height: 440px; }
 @media (max-height: 820px) { .od-box { height: 380px; } .od-ebox { height: 200px; } }

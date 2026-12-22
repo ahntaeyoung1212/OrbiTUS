@@ -16,6 +16,7 @@ inside the functions.
 from __future__ import annotations
 
 from ..engine import calc, options
+from ..i18n import Text
 from ..registry import register_route
 
 
@@ -48,12 +49,16 @@ def scf_result_hook(res, mf, mol, settings, emit=None):
                          f"E_solv = {sv['e_solvent_ha']:.8f} Hartree ({sv['e_solvent_kjmol']:.2f} kJ/mol)")
     if options.is_correlated(settings):
         res["solvent"]["correlation_model"] = "frozen_hf_reaction_field"
-        res["solvent"]["note"] = CORR_NOTE
+        res["solvent"]["note"] = str(CORR_NOTE)
 
 
-CORR_NOTE = ("溶媒中の MP2 / CCSD：相関エネルギーは HF のときの溶媒の分極（反応場）をそのまま使って求めています．"
-             "溶媒は電子相関には応答しません（相関まで含めて溶媒を自己無撞着に解く方法とは，"
-             "小さな分子で 10⁻⁵ Hartree 程度違います）．")
+CORR_NOTE = Text("溶媒中の MP2 / CCSD：相関エネルギーは HF のときの溶媒の分極（反応場）をそのまま使って求めています．"
+                 "溶媒は電子相関には応答しません（相関まで含めて溶媒を自己無撞着に解く方法とは，"
+                 "小さな分子で 10⁻⁵ Hartree 程度違います）．",
+                 "MP2 / CCSD in a solvent: the correlation energy is calculated with the polarization of the solvent (reaction "
+                 "field) kept as in the HF calculation. The solvent does not respond to the electron correlation (the "
+                 "difference from a method that solves the solvent self-consistently with correlation is about "
+                 "10⁻⁵ Hartree for small molecules).")
 
 
 def route_solvents(app, query):

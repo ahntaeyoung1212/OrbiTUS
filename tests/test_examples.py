@@ -113,7 +113,7 @@ def test_file_parses_and_geometry_is_sane(eid):
         assert d.min() > 0.5, f"{eid}: atoms {d.min():.3f} A apart"
         w = xyzio.geometry_warnings(symbols, X)
         if options.example_info(eid)["group"] == "dimer":     # two molecules on purpose
-            assert len(w) == 1 and w[0].startswith("結合でつながっていない部分が 2 つ"), (eid, w)
+            assert len(w) == 1 and str(w[0]).startswith("結合でつながっていない部分が 2 つ"), (eid, w)
         else:
             assert not w, eid   # one connected molecule
 

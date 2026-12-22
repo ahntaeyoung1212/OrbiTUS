@@ -2,10 +2,12 @@
 # self-test of the frozen app (portable folder, Japanese paths) and of the installed copy,
 # a reinstall that must keep the settings, an uninstall that removes them but no results,
 # and an upgrade check: QuantumChem-TUS 0.2.0 (the app's old name) installed first must be
-# replaced by the new installer.
+# replaced by the new installer. Then the English edition: made from the same app folder,
+# installed over the standard edition and back, self-test in English without --lang.
 #
 # Artifacts:
 #   OrbiTUS-Windows-x64   installer, zip, SHA256SUMS (only when everything passed)
+#   OrbiTUS-Windows-x64-en  the same three files of the English edition
 #   windows-diagnostics   pytest report, memory probe (memory-probe/), self-test folders
 #                         (report.json, PNGs, server.log, app.log; also under a commit
 #                         limit), install logs, app logs (always)
@@ -26,7 +28,8 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest          # x64
-    timeout-minutes: 150         # 0.3.0: more tests and 32 self-test steps (was 100 for 0.2.4)
+    timeout-minutes: 150         # 0.3.0: more tests and 32 self-test steps (was 100 for 0.2.4);
+                                 # the English edition adds about 7 min (estimate), limit kept
     defaults:
       run:
         shell: pwsh
@@ -385,6 +388,96 @@ jobs:
           Remove-Item -LiteralPath (Join-Path $env:USERPROFILE 'QuantumChem-TUS') -Recurse -Force -ErrorAction SilentlyContinue
           Write-Host 'uninstalled'
 
+      - name: Upload installer and zip
+        # the build and the self-tests passed; independent of the memory probe, which fails
+        # the job in its own step at the end (the files are then here to inspect). Before the
+        # steps of the English edition, so that a problem there does not hold these files back
+        if: success() && steps.pytest.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: OrbiTUS-Windows-x64
+          path: |
+            dist/OrbiTUS-*-Windows-x64-Setup.exe
+            dist/OrbiTUS-*-Windows-x64.zip
+            dist/SHA256SUMS-Windows-x64.txt
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0     # the zip and the installer are compressed already
+
+      # ---- English edition (starts in English; same app, AppId, folders and settings) ----
+      # Made from the app folder tested above plus one file (_internal\orbitus\edition.txt), so
+      # only what differs is tested: the installer, the start language, the replacement of one
+      # edition by the other, and one self-test in English (of the installed copy).
+      - name: "English edition: zip and installer from the built app"
+        timeout-minutes: 20          # no PyInstaller run; zip + installer took 53 s for 0.2.4
+        run: ./packaging/build_windows.ps1 -Edition en -ReuseApp
+
+      - name: "English edition: install over the standard edition (keeps the settings)"
+        timeout-minutes: 15
+        run: |
+          function Install([string]$dir, [string]$name) {
+            $setup = @(Get-ChildItem $dir -Filter 'OrbiTUS-*-Windows-x64-Setup.exe')
+            if ($setup.Count -ne 1) { throw "expected one installer in ${dir}, found $($setup.Count)" }
+            $log = "$env:CI_OUT\install-$name.log"
+            $p = Start-Process -FilePath $setup[0].FullName -PassThru -Wait `
+                 -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART', "/LOG=`"$log`""
+            Write-Host "$($setup[0].Name): exit code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { throw "installer failed ($($p.ExitCode))" }
+          }
+          $uninst = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $edition = Join-Path $env:LOCALAPPDATA 'Programs\OrbiTUS\_internal\orbitus\edition.txt'
+          $settings = Join-Path $env:LOCALAPPDATA 'OrbiTUS\settings.json'
+          New-Item -ItemType Directory -Force -Path (Split-Path $settings) | Out-Null
+          $json = @{ version = 1; workspace = (Join-Path $env:RUNNER_TEMP 'edition-results') } | ConvertTo-Json -Compress
+          [System.IO.File]::WriteAllText($settings, $json, (New-Object System.Text.UTF8Encoding $false))
+          $before = (Get-FileHash -Algorithm SHA256 -LiteralPath $settings).Hash
+          # standard -> English -> standard -> English: each replaces the other
+          foreach ($step in @(@('dist', 'edition-1-standard', $false), @('dist\en', 'edition-2-english', $true),
+                              @('dist', 'edition-3-standard', $false), @('dist\en', 'edition-4-english', $true))) {
+            Install $step[0] $step[1]
+            if ((Test-Path -LiteralPath $edition) -ne $step[2]) { throw "$($step[1]): edition.txt present should be $($step[2])" }
+            if (-not (Test-Path -LiteralPath $settings)) { throw "$($step[1]): settings.json was removed" }
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $settings).Hash -ne $before) { throw "$($step[1]): settings.json was changed" }
+            $entries = @(Get-ChildItem $uninst | Get-ItemProperty -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'OrbiTUS*' })
+            if ($entries.Count -ne 1) { throw "$($step[1]): $($entries.Count) uninstall entries of OrbiTUS, expected 1" }
+            $entries | Format-List DisplayName, DisplayVersion, 'Inno Setup: Language' | Out-Host
+          }
+          $word = [System.IO.File]::ReadAllText($edition).Trim()
+          if ($word -cne 'en') { throw "edition.txt holds '$word'" }
+          Write-Host 'the English edition replaced the standard edition and the other way round; settings kept'
+
+      - name: "English edition: self-test of the installed copy, in English without --lang"
+        timeout-minutes: 25
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\OrbiTUS\OrbiTUS.exe'
+          ./packaging/windows/run_selftest.ps1 -Exe $exe -OutDir "$env:CI_OUT\selftest-english" -TimeoutSeconds 900 -ExpectLanguage en
+
+      - name: "English edition: uninstall"
+        timeout-minutes: 10
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\OrbiTUS'
+          $unins = Get-ChildItem -LiteralPath $dir -Filter 'unins*.exe' | Select-Object -First 1
+          if (-not $unins) { throw 'uninstaller not found' }
+          $p = Start-Process -FilePath $unins.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          Write-Host "uninstaller exit code $($p.ExitCode)"
+          $exe = Join-Path $dir 'OrbiTUS.exe'
+          for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $exe); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path -LiteralPath $exe) { throw 'app still present 60 s after uninstall' }
+          Write-Host 'uninstalled'
+
+      - name: Upload the English installer and zip
+        if: success() && steps.pytest.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: OrbiTUS-Windows-x64-en
+          path: |
+            dist/en/OrbiTUS-*-en-Windows-x64-Setup.exe
+            dist/en/OrbiTUS-*-en-Windows-x64.zip
+            dist/en/SHA256SUMS-Windows-x64-en.txt
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0     # compressed already
+
       - name: Collect app logs
         if: always()
         run: |
@@ -403,21 +496,6 @@ jobs:
           path: ci-out/
           if-no-files-found: warn
           retention-days: 14
-
-      - name: Upload installer and zip
-        # the build and the self-tests passed; independent of the memory probe, which fails
-        # the job in its own step at the end (the files are then here to inspect)
-        if: success() && steps.pytest.outcome == 'success'
-        uses: actions/upload-artifact@v6
-        with:
-          name: OrbiTUS-Windows-x64
-          path: |
-            dist/OrbiTUS-*-Windows-x64-Setup.exe
-            dist/OrbiTUS-*-Windows-x64.zip
-            dist/SHA256SUMS-Windows-x64.txt
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0     # the zip and the installer are compressed already
 
       - name: Fail if the tests failed
         if: steps.pytest.outcome == 'failure'

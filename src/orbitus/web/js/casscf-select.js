@@ -1,6 +1,7 @@
 // Pure logic of the CASSCF active-space selection (stage SD); no DOM, tested under node
 // (tests/casscf_select_check.mjs).  The server repeats every check (engine/casscf.active_space);
 // the messages here are the same, so the bar can say what is wrong before 実行.
+import { L } from './strings.js';
 
 export const LIMITS = { casscf: 12, casci: 14, roots: 4 };
 
@@ -143,43 +144,56 @@ export function countSpace(scf, selected, opts) {
   const orbs = (scf && scf.orbitals && scf.orbitals.restricted) || [];
   const out = { ncas, nel: 0, na: 0, nb: 0, ndet: 0, ok: false, code: '', message: '' };
   const fail = (code, message) => Object.assign(out, { ok: false, code, message });
-  if (!ncas) return fail('cas_empty', '活性空間の軌道を 1 つ以上選んでください．');
+  if (!ncas) return fail('cas_empty', L('活性空間の軌道を 1 つ以上選んでください．', 'Choose at least one orbital for the active space.'));
   let nel = 0;
   for (const i of sel) nel += occOf(scf, i);
   out.nel = Math.round(nel);
   const limit = casci ? LIMITS.casci : LIMITS.casscf;
   if (ncas > limit) {
-    return fail('cas_too_large', `活性空間の軌道が ${ncas} 個あります．${casci ? 'CASCI' : 'CASSCF'} で扱えるのは ${limit} 個までです（行列式の数が急に増えて計算が終わらなくなるため）．軌道を減らしてください．`);
+    const what = casci ? 'CASCI' : 'CASSCF';
+    return fail('cas_too_large', L(`活性空間の軌道が ${ncas} 個あります．${what} で扱えるのは ${limit} 個までです（行列式の数が急に増えて計算が終わらなくなるため）．軌道を減らしてください．`,
+      `The active space has ${ncas} orbitals. ${what} can handle at most ${limit} (the number of determinants grows so fast that the calculation would not finish). Remove some orbitals.`));
   }
   const set = new Set(sel);
   const single = orbs.filter((x) => !set.has(x.index) && Math.abs(Number(x.occ) - 1) < 0.5).map((x) => x.index);
   if (single.length) {
-    return fail('cas_open_shell', `不対電子の入った軌道（MO ${single.join(', ')}）は活性空間に入れてください．活性空間の外の軌道は電子 2 個か 0 個でなければなりません．`);
+    return fail('cas_open_shell', L(`不対電子の入った軌道（MO ${single.join(', ')}）は活性空間に入れてください．活性空間の外の軌道は電子 2 個か 0 個でなければなりません．`,
+      `Orbitals with an unpaired electron (MO ${single.join(', ')}) must be in the active space. Orbitals outside the active space must hold 2 or 0 electrons.`));
   }
   const cut = splitSets(orbs, sel);
   if (cut.length) {
-    return fail('cas_split_set', `${cut[0].label} は縮退した組の軌道です．組の残り（MO ${cut[0].missing.join(', ')}）も選んでください（縮退した組は必ずまとめて活性空間に入れます）．`);
+    return fail('cas_split_set', L(`${cut[0].label} は縮退した組の軌道です．組の残り（MO ${cut[0].missing.join(', ')}）も選んでください（縮退した組は必ずまとめて活性空間に入れます）．`,
+      `${cut[0].label} belongs to a degenerate set. Choose the rest of the set (MO ${cut[0].missing.join(', ')}) too (a degenerate set always goes into the active space as a whole).`));
   }
-  if (out.nel < 1) return fail('cas_no_electrons', '活性空間に電子がありません．電子の入った軌道（HOMO 側）も選んでください．');
-  if (out.nel >= 2 * ncas) return fail('cas_no_holes', '活性空間に空きがありません．空の軌道（LUMO 側）も選んでください．');
+  if (out.nel < 1) {
+    return fail('cas_no_electrons', L('活性空間に電子がありません．電子の入った軌道（HOMO 側）も選んでください．',
+      'There are no electrons in the active space. Choose occupied orbitals (on the HOMO side) too.'));
+  }
+  if (out.nel >= 2 * ncas) {
+    return fail('cas_no_holes', L('活性空間に空きがありません．空の軌道（LUMO 側）も選んでください．',
+      'The active space is completely filled. Choose virtual (empty) orbitals (on the LUMO side) too.'));
+  }
   const spin = Number.isInteger(o.spin) ? o.spin : 0;
-  if (spin < 0) return fail('bad_spin', 'スピン 2S は 0 以上にしてください．');
+  if (spin < 0) return fail('bad_spin', L('スピン 2S は 0 以上にしてください．', 'Spin 2S must be 0 or larger.'));
   if ((out.nel - spin) % 2) {
-    return fail('bad_spin', `活性空間の電子 ${out.nel} 個とスピン 2S = ${spin} とは偶奇が合いません．2S を${out.nel % 2 ? '奇数' : '偶数'}にしてください．`);
+    return fail('bad_spin', L(`活性空間の電子 ${out.nel} 個とスピン 2S = ${spin} とは偶奇が合いません．2S を${out.nel % 2 ? '奇数' : '偶数'}にしてください．`,
+      `The number of active electrons (${out.nel}) and spin 2S = ${spin} must both be even or both be odd. Choose an ${out.nel % 2 ? 'odd' : 'even'} 2S.`));
   }
   out.na = (out.nel + spin) / 2;
   out.nb = (out.nel - spin) / 2;
   if (out.na > ncas) {
-    return fail('bad_spin', `スピン 2S = ${spin} では α 電子 ${out.na} 個が活性空間の軌道 ${ncas} 個に入りきりません．2S を小さくするか，軌道を増やしてください．`);
+    return fail('bad_spin', L(`スピン 2S = ${spin} では α 電子 ${out.na} 個が活性空間の軌道 ${ncas} 個に入りきりません．2S を小さくするか，軌道を増やしてください．`,
+      `With spin 2S = ${spin}, ${out.na} α electrons do not fit into ${ncas} active ${ncas === 1 ? 'orbital' : 'orbitals'}. Choose a smaller 2S or add orbitals.`));
   }
   out.ndet = nDeterminants(ncas, out.na, out.nb);
   out.ok = true;
   return out;
 }
 
-/** 「CAS(6 電子，6 軌道)」 */
+/** 「CAS(6 電子，6 軌道)」 / 'CAS(6 electrons, 6 orbitals)' */
 export function casText(nel, ncas) {
-  return `CAS(${nel} 電子，${ncas} 軌道)`;
+  return L(`CAS(${nel} 電子，${ncas} 軌道)`,
+    `CAS(${nel} ${nel === 1 ? 'electron' : 'electrons'}, ${ncas} ${ncas === 1 ? 'orbital' : 'orbitals'})`);
 }
 
 /** Leading configurations sorted by weight with the sum of the listed weights (in %). */

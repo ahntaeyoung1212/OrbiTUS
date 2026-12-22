@@ -1,5 +1,5 @@
 // Views 「IR」「ラマン」「熱化学」 of the tab 「振動準位」 (stage SA; registered by features/vibspec.js).
-import { S } from './strings.js';
+import { S, L } from './strings.js';
 import { h, esc, fmt, debounce, sumHtml } from './format.js';
 import { state, on, staleReason, jobRunning } from './store.js';
 import { selectMode, runJob, exportFile, fmtDuration } from './actions.js';
@@ -13,6 +13,7 @@ import { methodLine } from './registry.js';
 export const IR_COLOR = '#1F6FD1';
 export const RAMAN_COLOR = '#C25E00';
 const CURVE_COLOR = '#15202B';
+const COMMA = L('，', ', ');
 const T_COLORS = { h: '#D1342F', ts: '#1F6FD1', g: '#15202B' };
 
 // shared controls of the two spectra (kept while the page lives)
@@ -51,12 +52,12 @@ export function selectionHtml(vib, withRaman, checks) {
   if (!sel.irreps || !sel.irreps.length) return s + `<p class="vs-note">${esc(sel.note || S.vsNoTable)}</p>`;
   s += `<table class="data vs-sel-table"><thead><tr><th class="l">${esc(S.vsColIrrep)}</th><th class="l">${esc(S.vsColIrAct)}</th><th class="l">${esc(S.vsColRamanAct)}</th></tr></thead><tbody>`;
   for (const r of sel.irreps) {
-    const ir = r.ir_active ? `<span class="mark-on">${esc(S.active)}</span> <span class="vs-fn">（${r.components.join('，')}）</span>` : `<span class="mark-off">${esc(S.inactive)}</span>`;
-    const ra = r.raman_active ? `<span class="mark-on">${esc(S.active)}</span> <span class="vs-fn">（${r.quadratic.map(quadText).join('，')}）</span>` : `<span class="mark-off">${esc(S.inactive)}</span>`;
+    const ir = r.ir_active ? `<span class="mark-on">${esc(S.active)}</span> <span class="vs-fn">${L(`（${r.components.join('，')}）`, `(${r.components.join(', ')})`)}</span>` : `<span class="mark-off">${esc(S.inactive)}</span>`;
+    const ra = r.raman_active ? `<span class="mark-on">${esc(S.active)}</span> <span class="vs-fn">${L(`（${r.quadratic.map(quadText).join('，')}）`, `(${r.quadratic.map(quadText).join(', ')})`)}</span>` : `<span class="mark-off">${esc(S.inactive)}</span>`;
     s += `<tr><td class="l">${r.count > 1 ? `${r.count} × ` : ''}${irrepUpperHtml(r)}</td><td class="l">${ir}</td><td class="l">${ra}</td></tr>`;
   }
   s += '</tbody></table>';
-  s += `<p class="vs-note">${esc(S.vsRuleIr)}${withRaman ? esc(S.vsRuleRaman) : ''}</p>`;
+  s += `<p class="vs-note">${esc(S.vsRuleIr)}${withRaman ? L('', ' ') + esc(S.vsRuleRaman) : ''}</p>`;
   if (sel.centrosymmetric) s += `<p class="vs-note"><b>${esc(S.vsExclusionTitle)}</b> ${esc(sel.mutual_exclusion ? S.vsExclusion : S.vsCentro)}</p>`;
   s += forbiddenHtml(checks, sel);
   return s;
@@ -82,8 +83,9 @@ export function forbiddenHtml(checks, sel) {
   if (nonzero.length) {
     const parts = nonzero.map(([k, name, unit]) => {
       const c = checks[k];
-      return `${esc(name)} ${esc(fmtVal(c.maxForbidden))} ${esc(unit)}，${esc(S.vsOfLargest)} ${esc(pct(c.maxForbidden, c.maxAll))} %`;
-    }).join('；');
+      return L(`${esc(name)} ${esc(fmtVal(c.maxForbidden))} ${esc(unit)}，${esc(S.vsOfLargest)} ${esc(pct(c.maxForbidden, c.maxAll))} %`,
+        `${esc(name)} ${esc(fmtVal(c.maxForbidden))} ${esc(unit)}, ${esc(pct(c.maxForbidden, c.maxAll))} % ${esc(S.vsOfLargest)}`);
+    }).join(L('；', '; '));
     s += `<p class="vs-note vs-approx-note">${S.vsForbiddenNonzero.replace('{max}', parts).replace(/\{pg\}/g, pg)}</p>`;
   } else if (nForb > 0 && !unassigned) {
     s += `<p class="vs-note">${esc(S.vsForbiddenZero)}</p>`;
@@ -284,7 +286,7 @@ export function makeSpectrumView(kind) {
       info = `${esc(S.vsMethod)}: ${esc(vib.ir.method_label || '')}${vib.ir.note ? ` — ${esc(vib.ir.note)}` : ''}`;
     } else if (ram) {
       info = `${esc(S.vsAlphaIso)} <span class="num">${esc(fmt(ram.polarizability_iso_a3, 3))} Å³</span> <span class="sub">(${esc(fmt(ram.polarizability_iso_au, 3))} a.u.)</span>`;
-      info += ` ・ ${esc(S.vsRhoNote)}`;
+      info += L(` ・ ${esc(S.vsRhoNote)}`, ` · ${esc(S.vsRhoNote)}`);
       if (ram.note) info += `<br><span class="vs-warn">${esc(ram.note)}</span>`;
       const rs = staleReason(ram);
       if (rs) info += `<br><span class="vs-warn">${esc(rs === 'structure' ? S.staleStructure : S.staleSettings)}</span>`;
@@ -490,8 +492,8 @@ export function makeThermoView() {
     const r = cache.res;
     const old = tv.invalid || r.temperature_k !== tv.T || r.pressure_atm !== tv.P;
     el.cond.className = `vs-cond${old ? ' vs-cond-old' : ''}`;
-    el.cond.innerHTML = `${esc(S.vsCondFor)} <b class="num">T = ${esc(fmt(r.temperature_k, 2))} K</b>，<b class="num">P = ${esc(String(r.pressure_atm))} atm</b>` +
-      (old ? `　<span class="vs-warn">${esc(S.vsCondOld)}</span>` : '');
+    el.cond.innerHTML = `${esc(S.vsCondFor)} <b class="num">T = ${esc(fmt(r.temperature_k, 2))} K</b>${COMMA}<b class="num">P = ${esc(String(r.pressure_atm))} atm</b>` +
+      (old ? `${L('　', ' ')}<span class="vs-warn">${esc(S.vsCondOld)}</span>` : '');
   }
 
   function fill(r, crv) {
@@ -531,8 +533,8 @@ export function makeThermoView() {
       sr(esc(S.vsCv), r.cv_tot_jmolk) + '</tbody>';
     const rc = (r.rotational_constants_cm || []).map((v, i) => (v === null ? null : { cm: v, ghz: r.rotational_constants_ghz[i], k: r.rotational_temperatures_k[i] })).filter(Boolean);
     el.rot.innerHTML = r.rotor === 'atom' ? `<p class="vs-note">${esc(S.vsAtomNote)}</p>`
-      : `<p class="vs-note"><b>${esc(S.vsRotConst)}</b> ${rc.map((c) => `${esc(fmt(c.cm, 4))} cm⁻¹ (${esc(fmt(c.ghz, 3))} GHz, Θ<sub>rot</sub> = ${esc(fmt(c.k, 3))} K)`).join('，')}` +
-        `${r.rotor === 'linear' ? `　${esc(S.vsLinear)}` : ''}</p>`;
+      : `<p class="vs-note"><b>${esc(S.vsRotConst)}</b> ${rc.map((c) => `${esc(fmt(c.cm, 4))} cm⁻¹ (${esc(fmt(c.ghz, 3))} GHz, Θ<sub>rot</sub> = ${esc(fmt(c.k, 3))} K)`).join(COMMA)}` +
+        `${r.rotor === 'linear' ? `${L('　', ' ')}${esc(S.vsLinear)}` : ''}</p>`;
     if (crv) {
       chart.setSeries([
         { id: 'h', type: 'line', x: crv.temperature_k, y: crv.h_minus_h0_kjmol, color: T_COLORS.h, width: 2, label: 'H(T) − H(0)' },

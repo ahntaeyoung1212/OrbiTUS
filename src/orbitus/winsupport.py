@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import sys
 
+from .i18n import tr
+
 # https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed
 WEBVIEW2_RUNTIME_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 # Beta / Dev / Canary channels of Edge also provide WebView2 (pywebview accepts them too).
@@ -77,19 +79,27 @@ def netfx_release(read=None):
 
 
 def missing_runtime(read=None):
-    """None if the window can be shown, else (message, url) in Japanese."""
+    """None if the window can be shown, else (message, url) in the current language."""
     rel = netfx_release(read)
     # an unreadable value does not block the start (pywebview would then report the problem)
     if rel is not None and rel < NETFX_MIN_RELEASE:
-        return ("OrbiTUS の画面を表示するには .NET Framework 4.7.2 以降が必要です．\n"
-                "Windows Update を実行するか，Microsoft のサイトから .NET Framework 4.8 を"
-                "インストールしてから，もう一度起動してください．", NETFX_DOWNLOAD_URL)
+        return (tr("OrbiTUS の画面を表示するには .NET Framework 4.7.2 以降が必要です．\n"
+                   "Windows Update を実行するか，Microsoft のサイトから .NET Framework 4.8 を"
+                   "インストールしてから，もう一度起動してください．",
+                   "OrbiTUS needs .NET Framework 4.7.2 or later to show its window.\n"
+                   "Run Windows Update, or install .NET Framework 4.8 from the Microsoft website, "
+                   "and then start OrbiTUS again."), NETFX_DOWNLOAD_URL)
     if webview2_version(read) is None:
-        return ("OrbiTUS の画面を表示するには「Microsoft Edge WebView2 ランタイム」が必要ですが，"
-                "このパソコンには見つかりませんでした．\n"
-                "Microsoft のサイトから「Evergreen ブートストラップ」をダウンロードしてインストールし，"
-                "もう一度起動してください．\n\n"
-                "「はい」を押すとダウンロードのページを開きます．", WEBVIEW2_DOWNLOAD_URL)
+        return (tr("OrbiTUS の画面を表示するには「Microsoft Edge WebView2 ランタイム」が必要ですが，"
+                   "このパソコンには見つかりませんでした．\n"
+                   "Microsoft のサイトから「Evergreen ブートストラップ」をダウンロードしてインストールし，"
+                   "もう一度起動してください．\n\n"
+                   "「はい」を押すとダウンロードのページを開きます．",
+                   "OrbiTUS needs the Microsoft Edge WebView2 Runtime to show its window, "
+                   "but it was not found on this PC.\n"
+                   "Download the \"Evergreen Bootstrapper\" from the Microsoft website, install it, "
+                   "and then start OrbiTUS again.\n\n"
+                   "Click \"Yes\" to open the download page."), WEBVIEW2_DOWNLOAD_URL)
     return None
 
 

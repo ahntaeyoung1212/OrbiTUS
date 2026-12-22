@@ -1,5 +1,5 @@
 // Number formatting and label typography.
-import { S } from './strings.js';
+import { S, L } from './strings.js';
 
 export const HA_EV = 27.211386245988;
 const MINUS = '−';
@@ -57,7 +57,7 @@ export function sumHtml(html) {
 
 export function multName(m) {
   const names = S.multNames;
-  return names[m - 1] || `${m} 重項`;
+  return names[m - 1] || L(`${m} 重項`, `multiplicity ${m}`);
 }
 
 /**

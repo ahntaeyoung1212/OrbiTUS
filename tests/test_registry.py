@@ -3,7 +3,10 @@ and the public symmetry helpers (table_info, ao_representations, function_irreps
 direct_product)."""
 
 import importlib
+import json
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -37,6 +40,20 @@ def test_core_registrations():
     for hook in calc.MF_HOOKS + calc.SCF_RESULT_HOOKS:
         assert callable(hook) and getattr(hook, "__module__", "") not in ("orbitus.features.core", "orbitus.engine.calc")
     assert jobkinds.get(["scf"]) is None
+
+
+def test_app_registers_everything_by_itself(tmp_path):
+    """In a new process, where conftest.py has not loaded the features: starting the server part is
+    enough, and gives the same registrations in the same order as in this process."""
+    code = ("import json, sys\nfrom orbitus import jobkinds, registry, server\nfrom orbitus.engine import options\n"
+            "server.App(sys.argv[1])\n"
+            "print(json.dumps([[k.kind for k in jobkinds.all_kinds()], [k[0] for k in jobkinds.result_keys()],\n"
+            "                  options.setting_keys(), options.setting_keys('crystal'), list(registry.EXPORTS)]))\n")
+    p = subprocess.run([sys.executable, "-c", code, str(tmp_path / "ws")], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    assert json.loads(p.stdout.strip().splitlines()[-1]) == [
+        [k.kind for k in jobkinds.all_kinds()], [k[0] for k in jobkinds.result_keys()],
+        options.setting_keys(), options.setting_keys("crystal"), list(registry.EXPORTS)]
 
 
 def test_settings_by_structure_kind():

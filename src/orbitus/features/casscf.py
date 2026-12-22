@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 
 from ..errors import ApiError
+from ..i18n import Text, get_language, tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 from ..engine import options
@@ -22,7 +23,8 @@ from ..engine import options
 KIND = "casscf"
 KEY = "casscf"
 
-NEEDS_SCF = "先に ① エネルギー準位を計算してください．"
+NEEDS_SCF = Text("先に ① エネルギー準位を計算してください．", "Run ① Calculate energy levels first.")
+NO_RESULT = Text("CASSCF の結果がありません．先に CASSCF を計算してください．", "There is no CASSCF result. Run CASSCF first.")
 
 
 def _off(v):
@@ -50,27 +52,38 @@ def _check_reference(app, st):
     scf = s.results.get("scf")
     a = s.arrays
     if scf is None or a is None or a.get("revision") != s.revision or scf.get("revision") != s.revision:
-        raise ApiError(400, "needs_scf", NEEDS_SCF)
+        raise ApiError(400, "needs_scf", str(NEEDS_SCF))
     theory = st["theory"]
     if theory == "dft":
         raise ApiError(400, "needs_hf",
-                       "CASSCF は HF の軌道から始めます．理論を「HF」にして ① を計算し直してください（DFT の軌道は使えません）．")
+                       tr("CASSCF は HF の軌道から始めます．理論を「HF」にして ① を計算し直してください（DFT の軌道は使えません）．",
+                          'CASSCF starts from HF orbitals. Set the theory to "HF" and run ① again (DFT orbitals cannot be used).'))
     if theory in options.CORRELATED:
         raise ApiError(400, "needs_hf",
-                       f"{options.theory_label(st)} の設定では CASSCF を使えません．理論を「HF」にして ① を計算し直してください．")
+                       tr(f"{options.theory_label(st)} の設定では CASSCF を使えません．理論を「HF」にして ① を計算し直してください．",
+                          f"CASSCF is not available with the {options.theory_label(st)} setting. "
+                          'Set the theory to "HF" and run ① again.'))
     if options.resolve_method(st) == "unrestricted":
         raise ApiError(400, "needs_restricted",
-                       "CASSCF には制限法の軌道（閉殻は RHF，開殻は ROHF）が必要です．計算方法を「制限」"
-                       "（開殻なら「制限開殻」）にして ① を計算し直してください．")
+                       tr("CASSCF には制限法の軌道（閉殻は RHF，開殻は ROHF）が必要です．計算方法を「制限」"
+                          "（開殻なら「制限開殻」）にして ① を計算し直してください．",
+                          "CASSCF needs restricted orbitals (RHF for closed-shell, ROHF for open-shell molecules). Set the method "
+                          'to "Restricted (RHF / RKS)" ("Restr. open-shell (ROHF/ROKS)" for an open-shell molecule) and run ① '
+                          "again."))
     if not _off(st.get("solvent")):
         raise ApiError(400, "solvent_unsupported",
-                       "溶媒（PCM）を入れた CASSCF はこのアプリではできません．溶媒を「なし」にして ① を計算し直してください．")
+                       tr("溶媒（PCM）を入れた CASSCF はこのアプリではできません．溶媒を「なし」にして ① を計算し直してください．",
+                          'CASSCF with a solvent (PCM) is not available in this app. Set the solvent to "None (gas phase)" and run ① again.'))
     if not _same_settings(a["settings"], st) or a.get("channels") != ["restricted"]:
         raise ApiError(400, "needs_scf",
-                       "設定が ① を計算したときと変わっています．今の設定で ① を計算し直してください（または設定を元に戻してください）．")
+                       tr("設定が ① を計算したときと変わっています．今の設定で ① を計算し直してください（または設定を元に戻してください）．",
+                          "The settings have changed since ① was run. Run ① again with the current settings (or change the "
+                          "settings back)."))
     if scf.get("converged") is False:
         raise ApiError(400, "scf_not_converged",
-                       "① の SCF が収束していないので，その軌道は CASSCF に使えません．構造や電荷・スピンを確認してください．")
+                       tr("① の SCF が収束していないので，その軌道は CASSCF に使えません．構造や電荷・スピンを確認してください．",
+                          "The SCF of ① did not converge, so its orbitals cannot be used for CASSCF. Check the structure, the "
+                          "charge and the spin."))
     return scf, a
 
 
@@ -85,15 +98,18 @@ def validate(app, structure, st, opts):
     scf, a = _check_reference(app, st)
     orbitals = opts.get("orbitals")
     if not isinstance(orbitals, list):
-        raise ApiError(400, "cas_empty", "活性空間の軌道を 1 つ以上選んでください．")
+        raise ApiError(400, "cas_empty", tr("活性空間の軌道を 1 つ以上選んでください．",
+                                             "Choose at least one orbital for the active space."))
     casci = _bool(opts.get("casci", False))
     try:
         nroots = int(opts.get("nroots", 1))
         spin = int(opts.get("spin", st["spin"]))
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "スピン 2S と状態の数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("スピン 2S と状態の数は整数で指定してください．",
+                                               "Spin 2S and the number of states must be integers."))
     if not 1 <= nroots <= eng.MAX_ROOTS:
-        raise ApiError(400, "bad_options", f"状態の数は 1 から {eng.MAX_ROOTS} の間にしてください．")
+        raise ApiError(400, "bad_options", tr(f"状態の数は 1 から {eng.MAX_ROOTS} の間にしてください．",
+                                               f"The number of states must be between 1 and {eng.MAX_ROOTS}."))
     occ = a["mo_occ"]["restricted"]
     labels = {int(o["index"]): o.get("label") or "" for o in scf["orbitals"]["restricted"]}
     try:
@@ -124,8 +140,11 @@ def run(payload, emit):
         from ..engine.calc import CalcError
         raise CalcError(e.code, e.message, e.detail)
     if payload.get("dispersion"):
-        res["note"] = (res["note"] + " 分散力補正は CASSCF のエネルギーに含めていません（HF のエネルギーも補正なしの値です）．"
-                       "補正は構造だけで決まる定数なので，差 ΔE には影響しません．").strip()
+        res["note"] = (res["note"] + tr(" 分散力補正は CASSCF のエネルギーに含めていません（HF のエネルギーも補正なしの値です）．"
+                                         "補正は構造だけで決まる定数なので，差 ΔE には影響しません．",
+                                         " The CASSCF energy does not include the dispersion correction (the HF energy is also "
+                                         "given without it). The correction is a constant that depends only on the structure, "
+                                         "so it does not affect the difference ΔE.")).strip()
     return {KEY: res, "no_coeff": arrays["no_coeff"]}
 
 
@@ -170,8 +189,9 @@ def route_space(app, query):
         scf = s.results.get("scf")
         a = s.arrays
         if scf is None or a is None or a.get("revision") != s.revision:
-            raise ApiError(404, "no_result", NEEDS_SCF)
-        cached = _SPACE_CACHE.get(a.get("scf_id"))
+            raise ApiError(404, "no_result", str(NEEDS_SCF))
+        key = (a.get("scf_id"), get_language())      # pi_note is a text
+        cached = _SPACE_CACHE.get(key)
         if cached is not None:
             return 200, cached
         symbols, coords, settings, sym = a["symbols"], a["coords"], a["settings"], s.sym
@@ -187,9 +207,10 @@ def route_space(app, query):
                                        homo["energy_ev"] if homo else float(np.max(e_ev)))
             out["pi"], out["pi_note"] = pi, why
         except Exception as exc:  # noqa: BLE001 - the preset is optional
-            out["pi_note"] = f"π 軌道を判定できませんでした（{type(exc).__name__}）．"
+            out["pi_note"] = tr(f"π 軌道を判定できませんでした（{type(exc).__name__}）．",
+                                f"The π orbitals could not be identified ({type(exc).__name__}).")
     _SPACE_CACHE.clear()          # one SCF at a time
-    _SPACE_CACHE[a.get("scf_id")] = out
+    _SPACE_CACHE[key] = out
     return 200, out
 
 
@@ -205,10 +226,11 @@ def route_cube(app, query):
         res = s.results.get(KEY)
         st = s.store.get(KEY)
         if res is None or st is None or st["revision"] != s.revision:
-            raise ApiError(404, "no_result", "CASSCF の結果がありません．先に CASSCF を計算してください．")
+            raise ApiError(404, "no_result", str(NO_RESULT))
         nat = [n["index"] for n in res["natural"]]
         if index not in nat:
-            raise ApiError(400, "bad_options", f"軌道番号 {index} は活性空間の自然軌道ではありません．")
+            raise ApiError(400, "bad_options", tr(f"軌道番号 {index} は活性空間の自然軌道ではありません．",
+                                                   f"Orbital number {index} is not a natural orbital of the active space."))
         key = (st["id"], index, points)
         if key in st["cubes"]:
             return 200, (st["cubes"][key].encode("utf-8"), "text/plain; charset=utf-8")
@@ -233,7 +255,7 @@ def export_csv(app, body):
     s = app.session
     res = s.results.get(KEY)
     if not res or res.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "CASSCF の結果がありません．先に CASSCF を計算してください．")
+        raise ApiError(404, "no_result", str(NO_RESULT))
     na, nb = res["nelecas"]
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-{res['method']}_{na + nb}_{res['ncas']}.csv")
     with open(path, "w", encoding="utf-8", newline="\n") as f:

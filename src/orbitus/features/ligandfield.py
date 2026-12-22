@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 
 from ..errors import ApiError
+from ..i18n import Text, get_language, tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 from ..engine import options
@@ -32,8 +33,11 @@ def _unrestricted(st):
     return options.resolve_method(st) == "unrestricted"
 
 
-RESTRICTED_ONLY = ("相互作用図は制限法（RHF / RKS，開殻は ROHF / ROKS）でしか描けません．"
-                   "計算方法を「制限」にしてください（d 軌道の分裂は非制限のままでも表示できます）．")
+RESTRICTED_ONLY = Text("相互作用図は制限法（RHF / RKS，開殻は ROHF / ROKS）でしか描けません．"
+                       "計算方法を「制限」にしてください（d 軌道の分裂は非制限のままでも表示できます）．",
+                       "The interaction diagram is available only for restricted methods (RHF / RKS, or ROHF / ROKS for open-shell "
+                       'molecules). Set the method to "Restricted (RHF / RKS)" (the d-orbital splitting can also be shown for an unrestricted '
+                       "calculation).")
 
 
 def _stored_mo(app, st):
@@ -60,9 +64,10 @@ def validate(app, structure, st, opts):
     from ..engine import fragments
     s = app.session
     if len(s.symbols) < 2:
-        raise ApiError(400, "needs_molecule", "原子 1 個ではフラグメントに分けられません．")
+        raise ApiError(400, "needs_molecule", tr("原子 1 個ではフラグメントに分けられません．",
+                                                  "A single atom cannot be divided into fragments."))
     if _unrestricted(st):
-        raise ApiError(400, "needs_restricted", RESTRICTED_ONLY)
+        raise ApiError(400, "needs_restricted", str(RESTRICTED_ONLY))
     try:
         frags = fragments.check_fragments(s.symbols, st, opts.get("fragments"))
     except fragments.FragmentError as e:
@@ -134,8 +139,8 @@ def route_guess(app, query):
     try:
         charge = int(query.get("charge", st.get("charge", 0)))
         spin = int(query.get("spin", st.get("spin", 0)))
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "電荷とスピンは整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("電荷とスピンは整数で指定してください．", "The charge and the spin must be integers."))
     with s.lock:
         symbols, coords = list(s.symbols), s.coords.copy()
     g = fragments.guess(symbols, coords, charge, spin)
@@ -152,7 +157,8 @@ def _result_and_store(app):
     res = s.results.get(KEY)
     st = s.store.get(KEY)
     if res is None or st is None or st.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "相互作用図の結果がありません．先に「配位子場と相互作用図」を実行してください．")
+        raise ApiError(404, "no_result", tr("相互作用図の結果がありません．先に「配位子場と相互作用図」を実行してください．",
+                                             "There is no interaction diagram. Run \"Ligand field and interaction diagram\" first."))
     return s, res, st
 
 
@@ -160,7 +166,7 @@ def route_cube(app, query):
     from ..engine import calc, orbitals
     column = str(query.get("column") or "M").upper()
     if column not in ("A", "B", "M"):
-        raise ApiError(400, "bad_options", "column は A，B，M のどれかです．")
+        raise ApiError(400, "bad_options", tr("column は A，B，M のどれかです．", "column must be A, B or M."))
     index = app._int(query.get("index"), "index")
     points = app._points(query.get("points", 60))
     s, res, st = _result_and_store(app)
@@ -178,7 +184,7 @@ def route_cube(app, query):
             orbs = res["fragments"][k]["orbitals"]
             what = f"fragment {column} ({res['fragments'][k]['label']}) orbital"
         if not 1 <= index <= C.shape[1]:
-            raise ApiError(400, "bad_options", f"軌道番号 {index} は範囲外です．")
+            raise ApiError(400, "bad_options", tr(f"軌道番号 {index} は範囲外です．", f"Orbital number {index} is out of range."))
         coeff = C[:, index - 1].copy()
         o = orbs[index - 1]
         settings = st["settings"]
@@ -202,7 +208,8 @@ def ligandfield_data(app):
         a = s.arrays
         scf = s.results.get("scf")
         if a is None or scf is None or a.get("revision") != s.revision or "ovlp" not in a:
-            raise ApiError(404, "no_result", "この構造の SCF の結果がありません．先に ① エネルギー準位を計算してください．")
+            raise ApiError(404, "no_result", tr("この構造の SCF の結果がありません．先に ① エネルギー準位を計算してください．",
+                                                 "There is no SCF result for this structure. Run ① Calculate energy levels first."))
         frag = s.results.get(KEY)
         fst = s.store.get(KEY)
         if frag is not None and (fst is None or fst.get("revision") != s.revision
@@ -211,7 +218,7 @@ def ligandfield_data(app):
         symbols, coords = list(s.symbols), s.coords.copy()
         sym = s.sym
         pg = s.structure["point_group"]["schoenflies"]
-        key = ("lf", a["scf_id"], frag.get("id") if frag else None)
+        key = ("lf", a["scf_id"], frag.get("id") if frag else None, get_language())      # the object holds texts
         cache = s.dos_cache
         if key in cache:
             return cache[key]

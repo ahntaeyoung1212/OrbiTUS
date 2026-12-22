@@ -2,7 +2,7 @@
 // Six tabs, the five actions ①–⑤, their job kinds and result keys, and the 15 self-test steps
 // (features/core-selftest.js).  The code of each part was moved here unchanged from main.js,
 // actions.js, panel-left.js and store.js.
-import { S } from '../strings.js';
+import { S, L } from '../strings.js';
 import { state, touch } from '../store.js';
 import {
   ctx, applyNewStructure, stopDisplays, setTrajStep, isCorrelated, bondLength, showBondLength,
@@ -70,10 +70,11 @@ registerAction({
 });
 registerAction({
   // 0.3 (stage SC): any bond length / angle / dihedral; a two-atom molecule keeps the 0.2.3 dialog
-  id: 'scan', kind: 'scan', section: 'basic', order: 50, title: '走査', desc: '結合長・結合角・二面角を変えて，全エネルギーの曲線を描きます．', structureKinds: MOLECULE,
+  id: 'scan', kind: 'scan', section: 'basic', order: 50, title: L('走査', 'Scan'),
+  desc: L('結合長・結合角・二面角を変えて，全エネルギーの曲線を描きます．', 'Changes a bond length, bond angle or dihedral angle and plots the total energy curve.'), structureKinds: MOLECULE,
   estimate: true,
   onClick: () => openScanDialog(),
-  blockReason: (st) => (st.structure.natoms < 2 ? '原子 1 個では走査できません．' : ''),
+  blockReason: (st) => (st.structure.natoms < 2 ? L('原子 1 個では走査できません．', 'A single atom cannot be scanned.') : ''),
 });
 
 // ---------------- job kinds ----------------
@@ -131,7 +132,7 @@ registerJob({
   },
 });
 
-S.kindNames.scan = '走査'; // 0.3: not only bond lengths
+S.kindNames.scan = L('走査', 'Scan'); // 0.3: not only bond lengths
 function endScanGeometry() { // back to the working geometry
   if (!state.structure) return;
   if (bondLength(state.structure) !== null) showBondLength(null);
@@ -149,12 +150,12 @@ registerJob({
     const type = diatomic ? 'bond' : (scanStart.coordinate ? scanStart.coordinate.type : 'bond');
     const [sym, unit, d] = SCAN_SYM[type] || SCAN_SYM.bond;
     const q = ev.q !== undefined ? ev.q : ev.r;
-    addLog('log', `${sym} = ${Number(q).toFixed(d)} ${unit}: E = ${Number(ev.e_tot_ev).toFixed(6)} eV${ev.converged === false ? ' (未収束)' : ''}`, ev);
+    addLog('log', `${sym} = ${Number(q).toFixed(d)} ${unit}: E = ${Number(ev.e_tot_ev).toFixed(6)} eV${ev.converged === false ? L(' (未収束)', ' (not converged)') : ''}`, ev);
     if (diatomic) showBondLength(ev.r, { live: true });
     else if (ev.coords && ctx.viewer) ctx.viewer.setCoords(ev.coords, { fast: true });
     touch('scanLive');
   },
   onFinish: () => endScanGeometry(),
   onRetry: () => endScanGeometry(),
-  jobPlot: (j) => ({ title: bondLength(state.structure) !== null ? S.plotScan : '走査の点ごとの全エネルギー (eV)', points: j.scanPoints.map((p) => ({ x: p.q !== undefined ? p.q : p.r, y: p.e_tot_ev })) }),
+  jobPlot: (j) => ({ title: bondLength(state.structure) !== null ? S.plotScan : L('走査の点ごとの全エネルギー (eV)', 'Total energy at each scan point (eV)'), points: j.scanPoints.map((p) => ({ x: p.q !== undefined ? p.q : p.r, y: p.e_tot_ev })) }),
 });

@@ -15,7 +15,13 @@ if sys.platform == "darwin":
 import numpy as np
 import pytest
 
+from orbitus import features
 from orbitus.engine import options, symmetry, xyzio
+
+# The registries keep the order in which the feature modules are imported. The app imports them
+# all in the order of features.FEATURES; some test files import single ones (at collection).
+# Loading them here, before any test file, gives every selection of files the order of the app.
+features.load_all()
 
 def _lecture_dir():
     """Folder with the lecture scripts and structures (optional).
@@ -65,7 +71,24 @@ def _session_log_dir(tmp_path_factory):
         os.environ["ORBITUS_LOG_DIR"] = old
 
 
+from orbitus import i18n as _i18n  # noqa: E402
 from orbitus import settings as _settings_mod  # noqa: E402
+
+os.environ.pop(_i18n.ENV_LANGUAGE, None)       # the tests start in Japanese, whatever the shell says
+
+
+@pytest.fixture(autouse=True)
+def _language_is_restored():
+    """A test may switch the language (i18n.set_language, POST /api/settings/language)."""
+    before = _i18n.get_language()
+    yield
+    _i18n.set_language(before)
+
+
+@pytest.fixture
+def english():
+    """The English texts of this process for one test."""
+    _i18n.set_language("en")
 
 REAL_DEFAULT_WORKSPACE = _settings_mod.default_workspace
 

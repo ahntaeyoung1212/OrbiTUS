@@ -2,7 +2,7 @@
 // Registered here, run by js/selftest.js (only with ?selftest=1).  T = the harness helpers
 // (see selftest.js `harness`).  Buttons and tabs are found by data-kind / data-tab.
 import { api } from '../api.js';
-import { S } from '../strings.js';
+import { S, t, L, LANG } from '../strings.js';
 import { state, set } from '../store.js';
 import { ctx, selectOrbital, selectMode, stopVibration, orbView } from '../actions.js';
 import { svgToPng } from '../figure.js';
@@ -45,8 +45,8 @@ registerSelfTest({
       await waitSettled().catch(() => {});
       // Nα / Nβ under the spin box must follow each new structure at once (not the previous molecule)
       const counts = [];
-      for (const [id, want] of [['O2', 'Nα = 9，Nβ = 7'], ['H', 'Nα = 1，Nβ = 0'], ['C6H6', 'Nα = 21，Nβ = 21']]) {
-        if (id === 'C6H6') await loadExampleViaSearch('ベンゼン', id);
+      for (const [id, want] of [['O2', t('spinCounts', { a: 9, b: 7 })], ['H', t('spinCounts', { a: 1, b: 0 })], ['C6H6', t('spinCounts', { a: 21, b: 21 })]]) {
+        if (id === 'C6H6') await loadExampleViaSearch(L('ベンゼン', 'benzene'), id);
         else await loadExampleViaMenu(id);
         await sleep(120);
         const txt = $('.spininfo').textContent;
@@ -58,8 +58,8 @@ registerSelfTest({
       const tDone = now();
       await sleep(200);
       const sp = $('.spininfo').textContent;
-      check(sp.indexOf('Nα = 5，Nβ = 5') >= 0, `H2O: spin info "${sp}"`);
-      counts.push('H2O Nα=5，Nβ=5');
+      check(sp.indexOf(t('spinCounts', { a: 5, b: 5 })) >= 0, `H2O: spin info "${sp}"`);
+      counts.push(`H2O ${t('spinCounts', { a: 5, b: 5 }).replace(/ /g, '')}`);
       const hdr = $('#molinfo').textContent;
       check(hdr.indexOf('C2v') >= 0, `header has no C2v: ${hdr}`);
       const n = ctx.viewer.model.selectedAtoms({}).length;
@@ -80,7 +80,7 @@ registerSelfTest({
       check(scf && scf.converged !== false, 'no converged ScfResult');
       set('tab', 'levels');
       await sleep(100);
-      $$('#page-levels .diag-tools button')[1].click(); // 全体
+      $$('#page-levels .diag-tools button')[1].click(); // S.viewAll
       await sleep(150);
       const bars = $$('#page-levels .lvl-svg rect.hit').length;
       check(bars === 7, `${bars} orbital bars (expected 7)`);
@@ -89,7 +89,7 @@ registerSelfTest({
       check(labs.some((x) => x.indexOf('1b1') === 0), `no 1b1 label drawn (${labs.join(',')})`);
       const sum = $('#page-levels .summary').textContent;
       check(/−?\d+\.\d{6} eV/.test(sum), 'total energy text missing');
-      $$('#page-levels .diag-tools button')[0].click(); // back to 価電子付近
+      $$('#page-levels .diag-tools button')[0].click(); // back to S.viewValence
       return `E = ${scf.e_tot_ev.toFixed(6)} eV, HOMO ${scf.homo.label}, bars ${bars}`;
   },
 });
@@ -403,15 +403,20 @@ registerSelfTest({
   name: 'settings_workspace',
   order: 150,
   run: async (T) => {
-    const { $, waitFor, check } = T;
+    const { $, $$, waitFor, check, allowJapanese } = T;
       const s0 = await api.settings();
       check(!s0.locked && s0.source === 'settings', `settings: locked ${s0.locked}, source ${s0.source}`);
       const orig = s0.workspace;
       const sep = /^[A-Za-z]:\\|^\\\\/.test(orig) ? '\\' : '/';
-      const target = orig.slice(0, orig.lastIndexOf(sep)) + sep + '結果 フォルダ（テスト）';
+      const folder = '結果 フォルダ（テスト）'; // i18n-ok: a Japanese folder name must work in both languages
+      allowJapanese(folder);
+      const target = orig.slice(0, orig.lastIndexOf(sep)) + sep + folder;
       $('#btn-settings').click();
       const dlg = await waitFor(() => $('.modal-back .settings-dialog'), 5000, 'settings dialog');
       check(dlg.getAttribute('role') === 'dialog' && dlg.getAttribute('aria-modal') === 'true', 'dialog roles');
+      const langs = $$('.lang-field button[data-lang]', dlg);
+      check(langs.length === 2 && langs.every((b) => (b.getAttribute('aria-pressed') === 'true') === (b.getAttribute('data-lang') === LANG)) &&
+        s0.language === LANG, `language buttons ${langs.length}, page ${LANG}, server ${s0.language}`);
       const input = $('#settings-ws-path', dlg);
       check(input.value === orig, `field "${input.value}" (expected ${orig})`);
       check($('.ws-pick', dlg).hidden === !s0.can_pick, `pick button hidden ${$('.ws-pick', dlg).hidden}, can_pick ${s0.can_pick}`);

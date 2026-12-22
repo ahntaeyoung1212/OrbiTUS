@@ -1,5 +1,13 @@
-// All UI strings (Japanese). Punctuation: 「，」「．」 only.
-// To add English later, add a second dictionary with the same keys and switch `current`.
+// UI strings of the core in Japanese and English (same keys in `ja` and `en`), and the language of
+// the page.  No imports: every module may import this one.  Rules: docs/API.md section 10.14.
+//
+//   import { S, t, L, LANG } from './strings.js';
+//   S.key, t('key', { n })            text from a dictionary (features add theirs: registerStrings)
+//   L('日本語', 'English')            a literal outside a dictionary
+//
+// The language is fixed while the page is loaded: the server writes it into index.html
+// (<meta name="orbitus-lang">); 「設定」 changes it by saving the setting and loading the page again.
+// Japanese punctuation: 「，」「．」 only.  English: ASCII punctuation.
 
 const ja = {
   appName: 'OrbiTUS',
@@ -84,10 +92,7 @@ const ja = {
   singleAtomMod: '原子 1 個では分子軌道ダイアグラムは作れません．',
   rohfVib: 'ROHF / ROKS では振動解析はできません．方法を変更してください．',
   vibMeanFieldOnly: '振動解析は HF と DFT で行えます．',
-  scanNeedsDiatomic: '結合長の走査は 2 原子分子 (原子 2 個) でのみ使えます．',
-  actScan: '結合長の走査',
-  actScanDesc: '結合長を変えて全エネルギーの曲線を描きます．',
-  modRestrictedOnly: '分子軌道ダイアグラムは制限法 (閉殻，スピン 0) の計算でのみ使えます．',
+  modRestrictedOnly: '分子軌道ダイアグラムは制限法 (閉殻は RHF / RKS，開殻は ROHF / ROKS) の計算でのみ使えます．方法を「制限」にしてください．',
   heavyTitle: '時間のかかる計算です',
   heavyBody: '「{what}」は現在の設定では時間がかかる見込みです (目安 {time})．{hint}実行しますか？',
   heavyTimeUnknown: '数分以上',
@@ -221,7 +226,7 @@ const ja = {
   dosEnergy: 'E',
 
   // scan
-  scanEmpty: '「⑤ 結合長の走査」を実行すると，ここに結合長と全エネルギーの曲線が表示されます (2 原子分子のみ)．',
+  scanEmpty: '「⑤ 走査」を実行すると，ここに結合長・結合角・二面角と全エネルギーの曲線が表示されます．',
   scanTitle: '結合長の走査',
   scanMin: '最小 (Å)',
   scanMax: '最大 (Å)',
@@ -327,6 +332,7 @@ const ja = {
 
   // settings dialog (results folder)
   settingsDialogTitle: '設定',
+  langNote: '選ぶとすぐに画面が切り替わります（構造，計算設定，結果はそのまま残ります）．計算済みの結果の中の文は，もう一度計算するまで，計算したときの言語のままです．',
   wsLabel: '結果の保存先',
   wsExplain: '計算の結果は，このフォルダの中に分子ごとのフォルダを作って保存します．',
   wsKeepOld: '保存先を変えても，これまでの結果は元のフォルダに残ります（移動も削除もしません）．変更はすぐに有効になり，次に起動したときも使われます．',
@@ -354,19 +360,406 @@ const ja = {
   connLost: 'サーバーとの接続が切れました．再接続を試みています…',
   unknownError: '予期しないエラーが起きました．',
   fileReadError: 'ファイルを読み込めませんでした．',
-  unsupportedFile: '対応していないファイル形式です (.xyz / .sdf / .mol)．',
+  unsupportedFile: '対応していないファイル形式です．読み込めるのは .xyz / .sdf / .mol / .cif / .vasp / POSCAR・CONTCAR です．',
 };
 
-const current = ja;
+const en = {
+  appName: 'OrbiTUS',
+  appSub: 'Computational Materials Science',
 
-export const S = current;
+  // header
+  openFile: 'Open file',
+  samples: 'Samples',
+  openWorkspace: 'Results folder',
+  settingsButton: 'Settings',
+  noMolecule: 'No molecule loaded',
+  atomsCount: '{n} {n|atom|atoms}',
+  electronsCount: '{n} {n|electron|electrons}',
+  pointGroup: 'Point group',
+
+  // start screen
+  startTitle: 'Load a molecule to get started',
+  startLines: [
+    'Open an XYZ file to see the molecule in 3D.',
+    'Choose a theory and a basis set, and calculate the energy levels and wavefunctions of the molecular orbitals.',
+    'Study the molecule with geometry optimization, vibrational analysis and the molecular orbital diagram.',
+  ],
+  dropHere: 'Drop a file here (.xyz / .sdf / .mol / .cif / POSCAR, CONTCAR)',
+  dropOverlay: 'Release the file to load it',
+  orChooseSample: 'Or choose a sample molecule:',
+  samplesAll: 'Show all sample molecules ({n})',
+  samplesSearchLabel: 'Search the sample molecules',
+  samplesSearchPlaceholder: 'Search by name or formula (e.g. benzene, C6H6)',
+  samplesSearchHint: 'Enter loads the first molecule. Esc closes the list.',
+  samplesNoMatch: 'No matching molecule.',
+  samplesGroupCount: '{n} {n|sample|samples}',
+  samplesOther: 'Others',
+  loading: 'Loading…',
+
+  // settings
+  settingsTitle: 'Calculation settings',
+  theory: 'Theory',
+  theoryHF: 'HF (Hartree-Fock)',
+  theoryDFT: 'DFT (density functional theory)',
+  theoryGroupMean: 'Mean field',
+  theoryGroupCorr: 'Electron correlation',
+  theoryTitles: { hf: 'HF (Hartree-Fock)', dft: 'DFT (density functional theory)', mp2: 'MP2 (second-order perturbation theory)', ccsd: 'CCSD (coupled cluster)', ccsd_t: 'CCSD(T) (coupled cluster with a perturbative triples correction)' },
+  corrRefNote: 'The correlation energy is calculated with the Hartree-Fock (HF) orbitals as the reference.',
+  functional: 'Functional',
+  xcUnavailable: '(not available in this version)',
+  basis: 'Basis set',
+  charge: 'Charge',
+  spin: 'Spin 2S',
+  spinHelp: '2S = Nα − Nβ (number of unpaired electrons).',
+  spinCounts: 'Nα\u00a0=\u00a0{a}, Nβ\u00a0=\u00a0{b}',
+  multiplicity: 'Multiplicity 2S+1 = {m} ({name})',
+  multNames: ['singlet', 'doublet', 'triplet', 'quartet', 'quintet', 'sextet', 'septet', 'octet', 'nonet'],
+  advanced: 'Advanced settings',
+  method: 'Method',
+  symmetrize: 'Symmetrize the structure',
+  tolerance: 'Tolerance (Å)',
+  applyStructure: 'Apply to structure',
+  symHelp: 'Tolerance used to determine the point group. Changing it reloads the structure (the results are cleared).',
+  estimating: 'Estimating…',
+  nao: '{n} basis {n|function|functions}',
+  estTimes: 'Estimated times:',
+  seconds: 'about {n} s',
+  minutes: 'about {n} min',
+  hours: 'about {n} h',
+  lessThanSecond: 'less than 1 s',
+
+  // actions
+  actionsTitle: 'Calculations',
+  advancedActionsTitle: 'Advanced',
+  actScf: 'Calculate energy levels',
+  actScfDesc: 'Finds the molecular orbitals and their energies.',
+  actOpt: 'Geometry optimization',
+  actOptDesc: 'Finds the structure with the lowest energy.',
+  actVib: 'Vibrational analysis',
+  actVibDesc: 'Finds the frequencies and vibrational levels in the harmonic approximation.',
+  actMod: 'MO diagram',
+  actModDesc: 'Shows how the molecular orbitals form from the orbitals of the fragments.',
+  needMolecule: 'Load a molecule first.',
+  jobRunning: 'A calculation is running. Wait until it finishes, or cancel it.',
+  singleAtomOpt: 'Geometry optimization is not possible for a single atom.',
+  singleAtomVib: 'Vibrational analysis is not possible for a single atom.',
+  singleAtomMod: 'An MO diagram cannot be made for a single atom.',
+  rohfVib: 'Vibrational analysis is not possible with ROHF / ROKS. Change the method.',
+  vibMeanFieldOnly: 'Vibrational analysis is available with HF and DFT.',
+  modRestrictedOnly: 'The MO diagram is available only for restricted calculations (RHF / RKS; ROHF / ROKS for open shells). Set the method to "Restricted".',
+  heavyTitle: 'This calculation takes time',
+  heavyBody: '"{what}" is expected to take a long time with the current settings (estimate: {time}). {hint} Run it anyway?',
+  heavyTimeUnknown: 'several minutes or more',
+  heavyOk: 'Run',
+  cancel: 'Cancel',
+  close: 'Close',
+
+  // job
+  jobTitle: 'Running',
+  elapsed: 'Elapsed {t}',
+  stop: 'Cancel',
+  stopping: 'Canceling…',
+  jobDone: 'finished.',
+  jobCancelled: 'The calculation was canceled.',
+  jobFailed: 'The calculation failed.',
+  plotScf: 'Total energy at each SCF cycle (eV)',
+  plotOpt: 'Total energy at each optimization step (eV)',
+  plotCc: 'Correlation energy at each coupled-cluster iteration (eV)',
+  plotScan: 'Total energy at each bond length (eV)',
+  cycle: 'Cycle',
+  step: 'Step',
+  kindNames: {scf: 'Energy level calculation', optimize: 'Geometry optimization', vibration: 'Vibrational analysis', modiagram: 'MO diagram', scan: 'Scan'},
+
+  // viewer
+  styleBallStick: 'Ball and stick',
+  styleSpacefill: 'Space filling',
+  styleStick: 'Stick',
+  labels: 'Element labels',
+  axes: 'Axes',
+  resetView: 'Reset view',
+  clearMeasure: 'Clear measurement',
+  measureHint: 'Click 2 atoms for the bond length, 3 for the bond angle, 4 for the dihedral angle.',
+  isoValue: 'Isovalue',
+  opacity: 'Opacity',
+  gridPoints: 'Grid quality',
+  hideOrbital: 'Hide orbital',
+  saveCube: 'Save cube file',
+  orbitalLoading: 'Calculating the wavefunction…',
+  occupation: 'Occupation number',
+  play: 'Play',
+  pause: 'Pause',
+  amplitude: 'Amplitude',
+  speed: 'Speed',
+  arrows: 'Displacement arrows',
+  hideVibration: 'Stop vibration',
+  saveImage: 'Save image',
+  saveFigure: 'Save figure',
+  saveCsv: 'Save CSV',
+  figureFailed: 'The figure could not be converted to an image.',
+  saveVibXyz: 'Save XYZ animation',
+  trajStep: 'Step {i} / {n}',
+  positive: 'positive',
+  negative: 'negative',
+
+  // tabs
+  tabLevels: 'Energy levels',
+  tabVib: 'Vibrations',
+  tabStructure: 'Structure',
+  tabDos: 'DOS',
+  tabScan: 'Scan',
+  tabLog: 'Log',
+
+  // levels
+  totalEnergy: 'Total energy',
+  converged: 'Converged',
+  notConverged: 'Not converged',
+  notConvergedWarn: 'The SCF did not converge. The results are not reliable.',
+  gap: 'HOMO–LUMO gap',
+  gapShort: 'gap',
+  dipole: 'Dipole moment',
+  s2: '⟨S²⟩',
+  multShort: '2S+1',
+  viewAll: 'All',
+  viewValence: 'Valence',
+  levelsEmpty: 'Run "① Calculate energy levels" to show the energy level diagram of the molecular orbitals here.',
+  levelsHint: 'Click a level to show the molecular orbital. ↑ ↓ keys: next orbital. Wheel: zoom. Drag: move.',
+  staleSettings: 'The settings have changed. Run the calculation again.',
+  staleStructure: 'The structure has changed. Run the calculation again.',
+  energyAxis: 'Energy (eV)',
+  orbitalTable: 'List of molecular orbitals',
+  colIndex: 'No.',
+  colLabel: 'Label',
+  colEnergyHa: 'Energy (Hartree)',
+  colEnergyEv: 'Energy (eV)',
+  colOcc: 'Occupation',
+  alpha: 'α spin',
+  beta: 'β spin',
+  noLabels: 'There are no irreducible representation labels.',
+  homo: 'HOMO',
+  lumo: 'LUMO',
+  noLumo: 'No LUMO (all orbitals are occupied)',
+  refEnergy: 'Reference (HF) energy',
+  corrEnergy: 'Correlation energy',
+  tripleCorr: '(T) contribution',
+  reference: 'reference',
+  ccNotConverged: 'The coupled cluster (CC) calculation did not converge. The correlation energy is not reliable.',
+  corrOrbitalNote: 'The energy level diagram, the wavefunctions and the density of states are those of the reference (Hartree-Fock) orbitals.',
+
+  // density of states
+  dosEmpty: 'Run "① Calculate energy levels" to show the density of states (DOS) here.',
+  dosLoading: 'Loading the density of states…',
+  dosDecomp: 'Decomposition',
+  dosDecompNone: 'None (total DOS only)',
+  dosDecompL: 'By orbital type (s, p, d, f)',
+  dosDecompEl: 'By element',
+  dosDecompElL: 'Element × orbital type',
+  dosProjection: 'Projection',
+  dosSigma: 'Width σ',
+  dosAlign: 'Energy zero',
+  dosAlignAbs: 'Absolute',
+  dosAlignHomo: 'HOMO = 0',
+  dosTotal: 'Total DOS',
+  dosAxisY: 'Density of states (states/eV)',
+  dosAxisXAbs: 'Energy (eV)',
+  dosAxisXHomo: 'E − E(HOMO) (eV)',
+  dosHint: 'Wheel: zoom. Drag: move. Click a line at the bottom (an orbital) to show its wavefunction. Click a legend entry to show or hide its curve.',
+  dosBond: 'Bond analysis',
+  dosBondNone: 'Off',
+  dosCoop: 'COOP',
+  dosCohp: '−COHP',
+  dosCoopAxis: 'COOP (states/eV)',
+  dosCohpAxis: '−COHP (eV·states/eV)',
+  dosBonding: 'Bonding',
+  dosAntibonding: 'Antibonding',
+  dosIcoop: 'ICOOP',
+  dosIcohp: 'ICOHP',
+  dosBondExplain: 'Orbitals where the curve is positive (above zero) are bonding, those where it is negative (below zero) are antibonding. ICOOP is the overlap population summed over the occupied orbitals: a positive value means that the bond is strengthened. The more negative ICOHP is, the more stable (bonding) the bond.',
+  dosUhfBondNote: 'With UHF / UKS this is the sum of α and β.',
+  dosCsvCohpNote: 'The saved CSV holds COHP itself; the figure shows −COHP.',
+  dosStale: 'This density of states belongs to the previous result. Run the calculation again.',
+  dosEnergy: 'E',
+
+  // scan
+  scanEmpty: 'Run "⑤ Scan" to show the curve of the total energy against a bond length, bond angle or dihedral angle here.',
+  scanTitle: 'Bond length scan',
+  scanMin: 'Minimum (Å)',
+  scanMax: 'Maximum (Å)',
+  scanN: 'Number of points',
+  scanCurrent: 'Current bond length: {r} Å',
+  scanRun: 'Start scan',
+  scanBadRange: 'Use 0.2 ≤ minimum < maximum ≤ 10 Å and 3 to 101 points.',
+  scanEstimate: '{n} {n|point|points}: {time}',
+  scanHelp: 'Changes the bond length in equal steps and calculates the total energy at each point. The working structure does not change.',
+  scanAxisAbs: 'Absolute',
+  scanAxisMin0: 'Each minimum = 0',
+  scanAxisX: 'Bond length R (Å)',
+  scanAxisYAbs: 'Total energy (eV)',
+  scanAxisYRel: 'E − E(min) (eV)',
+  scanClearAll: 'Clear all',
+  scanRemove: 'Remove this curve',
+  scanFitTitle: 'Fit result',
+  scanRe: 'Equilibrium bond length R<sub>e</sub>',
+  scanEmin: 'Minimum energy',
+  scanK: 'Force constant',
+  scanFreq: 'Approximate harmonic frequency',
+  scanLowest: 'Lowest point',
+  scanCurrentMarker: 'Current bond length',
+  scanShowing: 'Showing: R = {r} Å',
+  scanBackToStructure: 'Back to working structure',
+  scanHint: 'Click a point to show the molecule with that bond length in 3D. Click a name in the legend to show the fit result of that curve.',
+  scanRunning: 'Scanning…',
+  scanNotConverged: 'At the open points the SCF did not converge (they are not used in the fit).',
+
+  // vibration
+  vibEmpty: 'Run "③ Vibrational analysis" to show the vibrational levels here.',
+  vibHint: 'Click a level to play that vibration in 3D.',
+  nModes: 'Number of normal modes',
+  zpe: 'Zero-point energy',
+  gammaVib: 'Γ<sub>vib</sub>',
+  imaginary: 'Imaginary mode',
+  wavenumberAxis: 'Frequency (cm⁻¹)',
+  harmonicTitle: 'Harmonic potential and vibrational levels',
+  zpeShort: 'Zero-point energy ½hν̃',
+  colMode: 'Mode',
+  colFreq: 'ν̃ (cm⁻¹)',
+  colIrrep: 'Irrep',
+  colIR: 'IR',
+  colRaman: 'Raman',
+  colHnu: 'hν̃ (eV)',
+  colRedMass: 'Reduced mass (amu)',
+  colForce: 'Force constant (mdyn/Å)',
+  active: 'active',
+  inactive: 'inactive',
+  irActive: 'IR active',
+  irInactive: 'IR inactive',
+  ramanActive: 'Raman active',
+  ramanInactive: 'Raman inactive',
+  vibTable: 'List of normal modes',
+  vibHidden: '{n} {n|level has|levels have} no label in the figure. "List of normal modes" shows all vibrations.',
+  selectedMode: 'Selected: {label}',
+
+  // structure tab
+  symmetryTitle: 'Point group and symmetrization',
+  symmetrized: 'Symmetrized',
+  symYes: 'yes',
+  symNo: 'no',
+  maxShift: 'Largest shift',
+  order: 'order',
+  bondsTitle: 'Bond lengths',
+  anglesTitle: 'Bond angles',
+  coordsTitle: 'Atomic coordinates (Å, as used in the calculations)',
+  copy: 'Copy',
+  copied: 'Copied.',
+  saveXyz: 'Save XYZ',
+  saved: 'Saved: {path}',
+  savedShort: 'Saved.',
+  imagPotential: 'The potential along an imaginary mode curves downward, so the structure is at a maximum in this direction.',
+  optTitle: 'Result of the geometry optimization',
+  optConverged: 'Converged',
+  optNotConverged: 'Not converged',
+  nSteps: 'Number of steps',
+  energyChange: 'Energy change',
+  replay: 'Replay of the trajectory',
+  before: 'Before',
+  after: 'After',
+  noBonds: 'There are no bonds.',
+  noAngles: 'There are no bond angles.',
+  structureEmpty: 'Load a molecule to show information about its structure here.',
+  warnings: 'Notes',
+
+  // log
+  logTitle: 'Log',
+  versions: 'Versions',
+  clearLog: 'Clear log',
+  copyLog: 'Copy log',
+
+  // modiagram
+  modTitle: 'Molecular orbital diagram',
+  modLeft: 'Left fragment',
+  modRight: 'Right fragment',
+  modAuto: 'Automatic (central atom | ligands)',
+  modHelp: 'Enter chemical formulas (e.g. left H2, right O).',
+  modRun: 'Create',
+  modShowLast: 'Show the previous diagram',
+  modSaveHtml: 'Save HTML',
+  modNeedBoth: 'Enter both the left and the right fragment, or choose "Automatic".',
+
+  // settings dialog (results folder)
+  settingsDialogTitle: 'Settings',
+  langNote: 'The page switches at once; the structure, the settings and the results are kept. Text inside results that were already calculated stays in the language of that calculation until you run it again.',
+  wsLabel: 'Results folder',
+  wsExplain: 'Results are saved in this folder, in one subfolder per molecule.',
+  wsKeepOld: 'If you change the folder, earlier results stay in the old one (they are neither moved nor deleted). The change takes effect at once and is also used the next time the app starts.',
+  wsPick: 'Choose folder…',
+  wsPicking: 'Choosing…',
+  wsApply: 'Change',
+  wsReset: 'Reset to default',
+  wsIsDefault: 'This is the default folder.',
+  wsDefaultIs: 'Default folder: {path}',
+  wsLocked: 'This folder is fixed by a start option (--workspace or the environment variable ORBITUS_WORKSPACE), so it cannot be changed here.',
+  wsSettingsFile: 'Settings file: {path}',
+  wsPathPlaceholder: 'Location of the folder (e.g. {example})',
+  wsChanged: 'The results folder was changed.',
+  wsChangedLog: 'The results folder was changed: {path}',
+  wsCurrentTitle: 'Results folder: {path}',
+
+  // self-test
+  selfTestRunning: 'Running the self-test… {step}',
+  selfTestDone: 'The self-test finished: {ok} of {n} steps passed.',
+
+  // errors / connection
+  networkError: 'Cannot connect to the server.',
+  networkRetry: 'Trying to reconnect…',
+  retry: 'Try again',
+  connLost: 'The connection to the server was lost. Trying to reconnect…',
+  unknownError: 'An unexpected error occurred.',
+  fileReadError: 'The file could not be read.',
+  unsupportedFile: 'This file format is not supported. Supported formats: .xyz / .sdf / .mol / .cif / .vasp / POSCAR, CONTCAR.',
+};
+
+export const LANGUAGES = ['ja', 'en'];
+
+/** The dictionaries themselves (tests, registry.js). */
+export const dictionaries = { ja, en };
+
+function pageLanguage() {
+  let code = globalThis.ORBITUS_LANG; // checks under node, which have no document
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const m = document.querySelector('meta[name="orbitus-lang"]');
+    if (m) code = m.getAttribute('content');
+  }
+  return LANGUAGES.indexOf(code) >= 0 ? code : 'ja';
+}
+
+/** 'ja' or 'en'; fixed until the page is loaded again. */
+export const LANG = pageLanguage();
+
+/** Every UI string of the current language (registerStrings adds the strings of the features). */
+export const S = dictionaries[LANG];
+
+/** A literal in the current language. */
+export function L(jaText, enText) {
+  return LANG === 'en' ? enText : jaText;
+}
+
+/** Between two parts of one line, e.g. 「E = …，hν̃ = …」 (English: with the space). */
+export const COMMA = L('，', ', ');
+
+/**
+ * Fill the {name} placeholders of a string.  {name|one|many} (English plurals) gives `one` when the
+ * value is exactly 1, else `many`: '{n} {n|atom|atoms}'.  A name missing in vars stays as it is.
+ */
+export function fill(s, vars) {
+  return s.replace(/\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g, (m, k, one, many) => {
+    if (vars[k] === undefined) return m;
+    if (one === undefined) return String(vars[k]);
+    return String(vars[k]) === '1' ? one : many;
+  });
+}
 
 /** Format a string with {name} placeholders. */
 export function t(key, vars) {
-  let s = current[key];
+  const s = S[key];
   if (s === undefined) return key;
-  if (vars) {
-    s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
-  }
-  return s;
+  return vars ? fill(s, vars) : s;
 }

@@ -67,6 +67,24 @@ def test_seekpath_fcc_and_chain():
     assert [t["label"] for t in p["ticks"]] == ["GAMMA", "Z"]
 
 
+def test_formula_is_the_reduced_composition_of_the_cell():
+    """One H atom per cell is H, not H2 (pymatgen's rule for diatomic elements); the others are unchanged."""
+    want = {"crystal-C": "C", "crystal-Si": "Si", "crystal-Ge": "Ge", "crystal-GaAs": "GaAs", "crystal-ZnS": "ZnS",
+            "crystal-NaCl": "NaCl", "crystal-LiF": "LiF", "crystal-MgO": "MgO", "crystal-Al": "Al",
+            "crystal-graphene": "C", "crystal-Hchain": "H", "crystal-Hchain2": "H2"}
+    got = {}
+    for e in cs.SAMPLES:
+        p = cs.sample_path(e["id"])
+        with open(p, encoding="utf-8") as f:
+            lat, syms, frac = cs.parse(f.read(), p, None)
+        got[e["id"]] = cs.formula_of(cs.analyze(lat, frac, syms)[0]["symbols"])
+    assert got == want
+    # the buttons of the sample list write the same formula as the header
+    assert {e["id"]: e["formula"] for e in cs.sample_list()} == want
+    assert cs.formula_of(["O"]) == "O" and cs.formula_of(["O", "O"]) == "O2" and cs.formula_of(["O", "Li"]) == "LiO"
+    assert cs.formula_of(["O", "Ti", "O", "Ti", "O", "O"]) == "TiO2" and cs.formula_of(["Al"] * 4) == "Al"
+
+
 def test_disordered_refused():
     with pytest.raises(cs.CrystalError) as e:
         cs.parse(DISORDERED_CIF, "x.cif", None)
@@ -410,6 +428,7 @@ def test_minimal_basis_sum_rules_pass_and_bonds_are_trusted():
     b = cc.run_bands({"recipe": rc, "arrays": o["arrays"]}, _noop)["cbands"]
     online = {e["label"]: e.get("on_line") for e in b["special"] if e.get("on_line")}
     assert online.get("K") == "SM" and any("Σ 線の上の点" in n for n in b["notes"]), online
+    assert not b.get("no_empty_band")     # the page shows every note (crystal-math.js bandNotes)
 
 
 def test_poscar_counts_must_match_the_names():
@@ -577,4 +596,49 @@ def test_memory_advice_names_only_what_can_help(monkeypatch):
         assert e.value.code == "too_much_memory" and "カットオフ" in m
         assert ("gth-szv にする" in m) == szv, m
         assert ("Ca には大きな基底を自動で使っている" in m) == auto, m
-        assert ("状態密度の k 点の数を減らす" in m) == (kind == "crystal_dos"), m
+        # only ① uses the k points of the settings; ③ has no k-point setting on the page
+        assert ("k 点の数を減らす" in m) == (kind == "crystal_scf") and "③ の「k 点の数」" not in m, m
+
+
+def test_each_failed_bond_check_has_its_own_note():
+    """H chain with a k mesh of 4 in ③: the ICOOP sum rule fails (1.076 for 1 electron), not the overlap (s_min 0.11)."""
+    from orbitus.engine import crystal_dos as cd
+    from orbitus.engine import crystal_calc as cc
+    rc = _sample_recipe("crystal-Hchain", kmesh=2)
+    out = cc.run_scf({"recipe": rc}, lambda *a, **k: None)
+    r = cd.run_dos({"recipe": rc, "arrays": out["arrays"], "dos_mesh": 4}, lambda *a, **k: None)["cdos"]
+    ic = r["sum_rule_checks"]["icoop"]
+    assert not r["bonds_trusted"] and not ic["ok"] and r["amplification_occ"] < 2 and r["overlap_min_eig"] > 0.1
+    note = r["bonds_note"]
+    assert "一次従属" not in note and f"{ic['value']:.3f}" in note and "1×1×4" in note, note
+    r8 = cd.run_dos({"recipe": rc, "arrays": out["arrays"], "dos_mesh": 8}, lambda *a, **k: None)["cdos"]
+    assert r8["bonds_trusted"] and r8["bonds_note"] == ""
+    good, bad = {"icoop": dict(ic, ok=True)}, {"icoop": ic}
+    only_amp = cd.failed_checks_note(good, 80.0, 1.2e-3, [8, 8, 8])
+    assert "一次従属" in only_amp and "1.2e-03" in only_amp and "80" in only_amp and "ICOOP の和" not in only_amp
+    both = cd.failed_checks_note(bad, 80.0, 1.2e-3, [8, 8, 8])
+    assert "一次従属" in both and "ICOOP の和" in both and cd.failed_checks_note(good, 1.5, 0.1, [8, 8, 8]) == ""
+
+
+def test_edge_names_and_one_note_for_missing_irreps(monkeypatch):
+    """The SCF card names Γ, and irreps that cannot be determined are told once (labels_note, not notes)."""
+    from orbitus.engine import crystal_calc as cc, crystal_sym
+    rc = _sample_recipe("crystal-C", kmesh=2)
+    out = cc.run_scf({"recipe": rc}, lambda *a, **k: None)
+    r = out["cscf"]
+    assert r["vbm_label"] == "GAMMA" and r["cbm_label"] == "GAMMA" and r["cbm_k"] == [0, 0, 0]
+    assert r["direct_label"] == "GAMMA"
+    monkeypatch.setattr(crystal_sym, "label_point", lambda *a, **k: (_ for _ in ()).throw(ValueError("test")))
+    b = cc.run_bands({"recipe": rc, "arrays": out["arrays"]}, lambda *a, **k: None)["cbands"]
+    assert not b["labels_ok"] and "「?」" in b["labels_note"]
+    assert not any("既約表現の名前を" in n for n in b["notes"]), b["notes"]
+
+
+def test_infinite_or_huge_settings_are_refused(server):
+    """int(inf) and float(10**400) raise OverflowError: answered like every other wrong value, not with 500."""
+    st, s = server.post("/api/structure", {"example": "crystal-C"})
+    assert st == 200, s
+    for key, bad in (("kmesh", float("inf")), ("ke_cutoff", 10 ** 400), ("smearing", 10 ** 400)):
+        for path, body in (("/api/estimate", {}), ("/api/jobs", {"kind": "crystal_scf"})):
+            st, r = server.post(path, dict(body, settings=dict(DIAMOND, **{key: bad})))
+            assert st == 400 or (st == 200 and r["ok"] is False), (path, key, st, r)

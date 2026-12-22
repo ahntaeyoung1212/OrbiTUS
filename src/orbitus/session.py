@@ -24,6 +24,7 @@ import numpy as np
 
 from . import features, jobkinds
 from .engine import options, symmetry, xyzio
+from .i18n import Text, tr
 
 HARTREE_TO_EV = 27.211386245988
 
@@ -61,7 +62,9 @@ def safe_name(name: str, windows: bool | None = None) -> str:
 def json_part(o):
     """``o`` without numpy arrays (dict entries / list items holding an array are
     left out). Results go to the page as JSON; the arrays of a feature belong in
-    ``Session.store``."""
+    ``Session.store``. A ``Text`` becomes a string in the current language."""
+    if isinstance(o, Text):
+        return str(o)
     if isinstance(o, dict):
         return {k: json_part(v) for k, v in o.items() if not isinstance(v, np.ndarray)}
     if isinstance(o, list):
@@ -87,7 +90,9 @@ def make_structure(revision, name, symbols, input_coords, coords, point_group, e
     warnings = list(extra_warnings) + xyzio.geometry_warnings(symbols, coords)
     pg = dict(point_group)
     if pg.get("symmetrized") and pg.get("max_shift", 0) > 0.01:
-        warnings.append(f"対称化で原子が最大 {pg['max_shift']:.3f} Å 動きました．")
+        # Text, not tr: the structure outlives a change of the language
+        warnings.append(Text(f"対称化で原子が最大 {pg['max_shift']:.3f} Å 動きました．",
+                             f"Symmetrization moved the atoms by up to {pg['max_shift']:.3f} Å."))
     return {
         "revision": revision, "name": name, "formula": f, "formula_html": xyzio.formula_html(f),
         "natoms": len(symbols), "n_electrons": xyzio.n_electrons(symbols, 0),
@@ -155,7 +160,8 @@ class Session:
              formula=None, spin=None, example=None, charge=None):
         tolerance = float(tolerance)
         if not 0.0 < tolerance <= 1.0:
-            raise ValueError("許容誤差は 0 より大きく 1 Å 以下にしてください．")
+            raise ValueError(tr("許容誤差は 0 より大きく 1 Å 以下にしてください．",
+                                "The tolerance must be greater than 0 and at most 1 Å."))
         working, pg, sym = symmetry.analyze(symbols, coords, tolerance, bool(symmetrize))
         with self.lock:
             self.clear()
@@ -277,7 +283,8 @@ class Session:
     def state(self, job=None):
         with self.lock:
             self._ensure_result_keys()
-            return {"structure": self.structure, "results": dict(self.results), "job": job}
+            return {"structure": self.structure, "load_options": dict(self.load_options),
+                    "results": dict(self.results), "job": job}
 
     # --------------------------------------------------------------- cubes
 
@@ -356,5 +363,5 @@ class Session:
                 view = jobkinds.json_view(key)
                 if view is not None:
                     res[key] = view(res[key])
-            return json.dumps({"app": "OrbiTUS", "structure": self.structure, "results": json_part(res)},
+            return json.dumps({"app": "OrbiTUS", "structure": json_part(self.structure), "results": json_part(res)},
                               ensure_ascii=False, indent=1)

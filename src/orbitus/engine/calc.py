@@ -17,6 +17,7 @@ import time
 
 import numpy as np
 
+from ..i18n import Text, plural, tr
 from . import options, symmetry, xyzio
 
 HARTREE_TO_EV = 27.211386245988
@@ -25,8 +26,18 @@ EV_TO_KJMOL = 96.48533212
 BOHR_TO_ANG = 0.529177210903
 
 
-POSTHF_HESSIAN_MESSAGE = ("MP2 / CCSD / CCSD(T) では振動解析はできません（このアプリでは HF と DFT だけ）．"
-                          "理論を HF か DFT にしてください．")
+POSTHF_HESSIAN_MESSAGE = Text("MP2 / CCSD / CCSD(T) では振動解析はできません（このアプリでは HF と DFT だけ）．"
+                              "理論を HF か DFT にしてください．",
+                              "The vibrational analysis is not available with MP2 / CCSD / CCSD(T) (in this app only with HF and DFT). "
+                              "Set the theory to HF or DFT.")
+ROHF_HESSIAN_MESSAGE = Text("制限開殻 (ROHF / ROKS) では振動解析（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．",
+                            "The vibrational analysis (analytic Hessian) is not available with restricted open-shell (ROHF / ROKS). "
+                            "Set the method to \"Automatic\" or \"Unrestricted\".")
+
+
+def missing_basis_message(basis, elements):
+    return tr(f"基底「{basis}」には元素 {', '.join(elements)} のデータがありません．別の基底を選んでください．",
+              f"The basis set '{basis}' has no data for {', '.join(elements)}. Choose another basis set.")
 
 
 def _noop(*_a, **_k):
@@ -70,11 +81,12 @@ def build_mol(symbols, coords_ang, settings, verbose=0):
         missing = [s for s in sorted(set(symbols)) if not _basis_has(settings["basis"], s)]
         if missing:
             raise CalcError("bad_basis",
-                            f"基底「{settings['basis']}」には元素 {', '.join(missing)} のデータがありません．別の基底を選んでください．",
-                            text)
+                            missing_basis_message(settings["basis"], missing), text)
         if "spin" in text.lower() or "electron" in text.lower():
-            raise CalcError("bad_spin", "電子の数とスピン 2S の組み合わせが正しくありません．", text)
-        raise CalcError("bad_basis", f"分子を組み立てられませんでした（基底「{settings['basis']}」）．", text)
+            raise CalcError("bad_spin", tr("電子の数とスピン 2S の組み合わせが正しくありません．",
+                                           "The number of electrons and spin 2S do not fit together."), text)
+        raise CalcError("bad_basis", tr(f"分子を組み立てられませんでした（基底「{settings['basis']}」）．",
+                                        f"The molecule could not be set up (basis set '{settings['basis']}')."), text)
     # 0.2.4: was 4000 MB unconditionally. In a worker: the limit chosen at its start
     # (normal / safe mode, from the available memory; see sysinfo.pyscf_memory_limit_mb);
     # MP2 / CCSD / the Hessian take it from here. 4000 on a machine with plenty of memory.
@@ -135,7 +147,8 @@ def run_scf(mf, emit=_noop, label="SCF"):
     mf.kernel()
     emit("log", text=f"{label}: {cycle['n']} cycles, E = {mf.e_tot:.10f} Ha, converged = {bool(mf.converged)}")
     if not mf.converged:
-        emit("stage", text="SCF が収束しなかったので，設定を変えて（レベルシフト + 二次収束法）もう一度計算します…")
+        emit("stage", text=tr("SCF が収束しなかったので，設定を変えて（レベルシフト + 二次収束法）もう一度計算します…",
+                              "The SCF did not converge: trying again with other settings (level shift + second-order SCF)…"))
         emit("log", text="SCF not converged: retry with level_shift = 0.3, damping = 0.3, max_cycle = 200, then Newton (SOSCF)")
         dm = mf.make_rdm1()
         mf.level_shift = 0.3
@@ -241,7 +254,9 @@ def scf_result(mf, mol, settings, sym, timing, emit=_noop):
     except Exception:
         dip = np.zeros(3)
     if sym.get("kind") == "no_table" and not notes:
-        notes.append("この点群では対称操作を指標表と対応づけられないため，軌道のラベルはありません（準位のエネルギーには影響しません）．")
+        notes.append(tr("この点群では対称操作を指標表と対応づけられないため，軌道のラベルはありません（準位のエネルギーには影響しません）．",
+                        "The symmetry operations of this point group cannot be matched to a character table, so the orbitals have "
+                        "no labels (the energies of the levels are not affected)."))
     res = {
         "settings": dict(settings),
         "method_label": options.method_label(settings),
@@ -260,7 +275,8 @@ def scf_result(mf, mol, settings, sym, timing, emit=_noop):
     res["theory_label"] = options.theory_label(settings)
     res["correlation"] = None
     if not mf.converged:
-        res["note"] = "SCF が収束しませんでした．結果は参考値です．構造や電荷・スピンを確認してください．"
+        res["note"] = tr("SCF が収束しませんでした．結果は参考値です．構造や電荷・スピンを確認してください．",
+                         "The SCF did not converge. The results are only a rough guide. Check the structure, the charge and the spin.")
     arrays = {
         "channels": [c[0] for c in chans],
         "mo_coeff": {c[0]: c[3] for c in chans},
@@ -323,14 +339,16 @@ def correlation(mf, settings, emit=_noop):
     converged = True
     ref_text = {"restricted": "RHF", "unrestricted": "UHF", "rohf": "ROHF"}[kind]
     if theory == "mp2":
-        emit("stage", text=f"MP2 の相関エネルギーを計算中…（参照 {ref_text}，全電子を相関）")
+        emit("stage", text=tr(f"MP2 の相関エネルギーを計算中…（参照 {ref_text}，全電子を相関）",
+                              f"Calculating the MP2 correlation energy… (reference {ref_text}, all electrons correlated)"))
         pt = mp.MP2(mf)
         pt.verbose = 0
         pt.max_memory = mf.mol.max_memory
         e_corr = float(pt.kernel()[0])
         emit("log", text=f"MP2 ({type(pt).__name__}): E_corr = {e_corr:.10f} Ha")
     else:
-        emit("stage", text=f"CCSD の反復計算中…（参照 {ref_text}，全電子を相関）")
+        emit("stage", text=tr(f"CCSD の反復計算中…（参照 {ref_text}，全電子を相関）",
+                              f"CCSD iterations… (reference {ref_text}, all electrons correlated)"))
         if kind == "rohf":
             from pyscf.mp import romp2
             c_semi, _, occ_semi, _ = romp2.semi_canonicalize(mf)
@@ -354,7 +372,8 @@ def correlation(mf, settings, emit=_noop):
         emit("log", text=f"CCSD ({type(mycc).__name__}): {cycle['n']} iterations, E_corr = {mycc.e_corr:.10f} Ha, "
                          f"converged = {bool(mycc.converged)}")
         if not mycc.converged:
-            emit("stage", text="CCSD が収束しなかったので，反復回数と DIIS の空間を増やしてもう一度計算します…")
+            emit("stage", text=tr("CCSD が収束しなかったので，反復回数と DIIS の空間を増やしてもう一度計算します…",
+                                  "CCSD did not converge: trying again with more iterations and a larger DIIS space…"))
             mycc.max_cycle = 200
             mycc.diis_space = 12
             mycc.kernel(mycc.t1, mycc.t2)
@@ -363,7 +382,8 @@ def correlation(mf, settings, emit=_noop):
         converged = bool(mycc.converged)
         e_corr = float(mycc.e_corr)
         if theory == "ccsd_t":
-            emit("stage", text="(T) 補正（3 電子励起の摂動）を計算中…")
+            emit("stage", text=tr("(T) 補正（3 電子励起の摂動）を計算中…",
+                                  "Calculating the (T) correction (perturbative triple excitations)…"))
             e_t = float(mycc.ccsd_t())
             emit("log", text=f"(T): E_T = {e_t:.10f} Ha")
             e_corr += e_t
@@ -383,7 +403,8 @@ def apply_correlation(res, corr):
     res["e_tot_ev"] = res["e_tot_ha"] * HARTREE_TO_EV
     res["converged"] = bool(res["converged"] and corr["converged"])
     if not corr["converged"]:
-        note = "CCSD の反復が収束しませんでした．エネルギーは参考値です．"
+        note = tr("CCSD の反復が収束しませんでした．エネルギーは参考値です．",
+                  "The CCSD iterations did not converge. The energy is only a rough guide.")
         res["note"] = (res.get("note", "") + " " + note).strip()
     res["timing_s"] = round(res["timing_s"] + corr["timing_s"], 3)
     return res
@@ -419,11 +440,15 @@ def single_point(symbols, coords, settings, sym, emit=_noop):
     """SCF at the given geometry → (ScfResult, arrays, mf, mol)."""
     mol = build_mol(symbols, coords, settings)
     mf = make_mf(mol, settings)
-    emit("stage", text=f"SCF 計算中…（{options.method_label(settings)}/{settings['basis']}，基底関数 {mol.nao_nr()} 個）")
+    nao = mol.nao_nr()
+    emit("stage", text=tr(f"SCF 計算中…（{options.method_label(settings)}/{settings['basis']}，基底関数 {nao} 個）",
+                          f"SCF calculation… ({options.method_label(settings)}/{settings['basis']}, "
+                          f"{nao} basis {plural(nao, 'function', 'functions')})"))
     t = run_scf(mf, emit)
     if not mf.converged:
         emit("log", text="WARNING: SCF did not converge")
-    emit("stage", text="軌道のラベル（既約表現）を決めています…")
+    emit("stage", text=tr("軌道のラベル（既約表現）を決めています…",
+                          "Determining the labels of the orbitals (irreducible representations)…"))
     res, arrays = scf_result(mf, mol, settings, sym, t, emit)
     if options.is_correlated(settings):
         apply_correlation(res, correlation(mf, settings, emit))
@@ -499,7 +524,8 @@ def optimize(symbols, coords, settings, sym, tolerance, symmetrize, max_steps=10
     mol = build_mol(symbols, coords, settings)
     mf = make_mf(mol, settings)
     if mol.natm < 2:
-        raise CalcError("needs_molecule", "原子 1 個では構造緩和はできません．")
+        raise CalcError("needs_molecule", tr("原子 1 個では構造緩和はできません．",
+                                             "A geometry optimization is not possible for a single atom."))
     start = np.asarray(coords, float)
     mass = mol.atom_mass_list()
     traj = []
@@ -525,7 +551,8 @@ def optimize(symbols, coords, settings, sym, tolerance, symmetrize, max_steps=10
         emit("geom_step", **step)
         cyc = getattr(engine, "cycle", len(traj))
         emit("progress", fraction=min(0.95, len(traj) / max(max_steps, 1)),
-             text=f"ステップ {len(traj)}: E = {e * HARTREE_TO_EV:.4f} eV，勾配の最大値 {step['grad_max']:.2e} Ha/Bohr")
+             text=tr(f"ステップ {len(traj)}: E = {e * HARTREE_TO_EV:.4f} eV，勾配の最大値 {step['grad_max']:.2e} Ha/Bohr",
+                     f"Step {len(traj)}: E = {e * HARTREE_TO_EV:.4f} eV, largest gradient {step['grad_max']:.2e} Ha/Bohr"))
         emit("log", text=f"opt cycle {cyc}: E = {e:.10f} Ha, grad rms {step['grad_rms']:.3e}, max {step['grad_max']:.3e}")
 
     tmpdir = tempfile.mkdtemp(prefix="orbitus-geomopt-", dir=lib.param.TMPDIR)  # inside the job's scratch folder
@@ -536,14 +563,16 @@ def optimize(symbols, coords, settings, sym, tolerance, symmetrize, max_steps=10
     with open(ini, "w", encoding="utf-8") as f:
         f.write(_LOG_INI)
     _EmitLogHandler.emit_fn = emit
-    emit("stage", text=f"構造緩和中（geomeTRIC，{options.method_label(settings)}/{settings['basis']}）…")
+    emit("stage", text=tr(f"構造緩和中（geomeTRIC，{options.method_label(settings)}/{settings['basis']}）…",
+                          f"Geometry optimization (geomeTRIC, {options.method_label(settings)}/{settings['basis']})…"))
     try:
         os.chdir(tmpdir)
         try:
             conv, mol_eq = geometric_solver.kernel(mf, callback=cb, maxsteps=int(max_steps),
                                                    assert_convergence=False, logIni=ini)
         except Exception as exc:  # geomeTRIC errors (e.g. linear angles)
-            raise CalcError("opt_failed", "構造緩和の途中でエラーが起きました．初期構造を確認してください．",
+            raise CalcError("opt_failed", tr("構造緩和の途中でエラーが起きました．初期構造を確認してください．",
+                                             "An error occurred during the geometry optimization. Check the initial structure."),
                             f"{type(exc).__name__}: {exc}")
     finally:
         os.chdir(old_cwd)
@@ -568,18 +597,20 @@ def vibration(symbols, coords, settings, sym, emit=_noop):
     """SCF + analytic Hessian + harmonic analysis → (ScfResult, arrays, VibrationResult)."""
     from pyscf.hessian import thermo
     if len(symbols) < 2:
-        raise CalcError("needs_molecule", "原子 1 個には振動はありません．")
+        raise CalcError("needs_molecule", tr("原子 1 個には振動はありません．", "A single atom has no vibrations."))
     if options.is_correlated(settings):
-        raise CalcError("posthf_hessian", POSTHF_HESSIAN_MESSAGE)
+        raise CalcError("posthf_hessian", str(POSTHF_HESSIAN_MESSAGE))
     if options.resolve_method(settings) == "rohf":
-        raise CalcError("rohf_hessian",
-                        "制限開殻 (ROHF / ROKS) では振動解析（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．")
+        raise CalcError("rohf_hessian", str(ROHF_HESSIAN_MESSAGE))
     t0 = time.perf_counter()
     scf_res, arrays, mf, mol = single_point(symbols, coords, settings, sym, emit)
     if not mf.converged:
         emit("log", text="WARNING: Hessian from a non-converged SCF")
-    emit("stage", text=f"ヘシアン（エネルギーの 2 階微分）を計算中…（原子 {mol.natm} 個，基底関数 {mol.nao_nr()} 個）")
-    emit("progress", fraction=0.2, text="ヘシアン計算中")
+    nao = mol.nao_nr()
+    emit("stage", text=tr(f"ヘシアン（エネルギーの 2 階微分）を計算中…（原子 {mol.natm} 個，基底関数 {nao} 個）",
+                          f"Calculating the Hessian (second derivatives of the energy)… "
+                          f"({mol.natm} atoms, {nao} basis {plural(nao, 'function', 'functions')})"))
+    emit("progress", fraction=0.2, text=tr("ヘシアン計算中", "Calculating the Hessian"))
     t1 = time.perf_counter()
     hobj = mf.Hessian()
     hobj.verbose = 0
@@ -587,7 +618,7 @@ def vibration(symbols, coords, settings, sym, emit=_noop):
     mo1_store = vibspec.capture_mo1(hobj)   # CPHF solution of the Hessian, for the IR intensities
     hess = hobj.kernel()
     emit("log", text=f"Hessian: {time.perf_counter() - t1:.2f} s")
-    emit("stage", text="基準振動を求めています…")
+    emit("stage", text=tr("基準振動を求めています…", "Calculating the normal modes…"))
     res = thermo.harmonic_analysis(mol, hess, exclude_trans=True, exclude_rot=True, imaginary_freq=True)
     fw = np.asarray(res["freq_wavenumber"])
     freqs = np.where(np.abs(np.imag(fw)) > 1e-9, -np.abs(np.imag(fw)), np.real(fw)).astype(float) \
@@ -607,7 +638,7 @@ def vibration(symbols, coords, settings, sym, emit=_noop):
         _rx.annotate_stationarity(vib, mf, emit)
     except Exception as exc:  # noqa: BLE001
         emit("log", text=f"stationarity check skipped: {type(exc).__name__}: {exc}")
-    emit("stage", text="IR 強度と選択律を求めています…")
+    emit("stage", text=tr("IR 強度と選択律を求めています…", "Calculating the IR intensities and the selection rules…"))
     vibspec.augment_vibration(vib, mf=mf, mol=mol, mo1_store=mo1_store, norm_modes=modes, freqs=freqs,
                               settings=settings, sym=sym, symbols=symbols, coords=coords, emit=emit)
     vib["timing_s"] = round(time.perf_counter() - t0, 3)
@@ -618,6 +649,25 @@ def _fix_sign(d):
     flat = d.reshape(-1)
     k = int(np.argmax(np.abs(flat)))
     return -d if flat[k] < 0 else d
+
+
+def imaginary_note(n):
+    """The first sentence block of a vibration note with ``n`` imaginary frequencies (current language).
+
+    ``engine/reaction.py`` replaces exactly this text once it knows whether the structure is a
+    stationary point."""
+    if n == 1:   # stage SC: one imaginary mode = a transition state candidate, not "optimise first"
+        return tr("虚数振動数が 1 個あります（負の値で表示）．エネルギー極小ではありません．勾配が 0 の点（停留点）なら"
+                  "遷移状態（反応の峠）で，その振動の向きが反応座標です．構造緩和をするか，「⑦ 遷移状態の探索」で確かめてください．",
+                  "There is 1 imaginary frequency (shown as a negative value). This is not an energy minimum. If the gradient "
+                  "is zero here (a stationary point), it is a transition state (the top of the barrier of a reaction), and the direction of "
+                  "this vibration is the reaction coordinate. Run a geometry optimization, or check with "
+                  "\"⑦ Transition-state search\".")
+    return tr(f"虚数振動数が {n} 個あります（負の値で表示）．この構造はエネルギー極小でも遷移状態でもありません"
+              "（高次の鞍点）．先に構造緩和をしてから振動解析をしてください．",
+              f"There are {n} imaginary frequencies (shown as negative values). This structure is neither an energy minimum nor "
+              "a transition state (a higher-order saddle point). Run a geometry optimization first, and then the "
+              "vibrational analysis.")
 
 
 def vibration_result(freqs, modes, red_mass, fc, lab, scf_res, settings, sym):
@@ -678,19 +728,16 @@ def vibration_result(freqs, modes, red_mass, fc, lab, scf_res, settings, sym):
     has_imag = bool(any(f < 0 for f in freqs))
     notes = []
     if has_imag:
-        n_im = sum(1 for f in freqs if f < 0)
-        if n_im == 1:   # stage SC: one imaginary mode = a transition state candidate, not "optimise first"
-            notes.append("虚数振動数が 1 個あります（負の値で表示）．エネルギー極小ではありません．勾配が 0 の点（停留点）なら"
-                         "遷移状態（反応の峠）で，その振動の向きが反応座標です．構造緩和をするか，「⑦ 遷移状態の探索」で確かめてください．")
-        else:
-            notes.append(f"虚数振動数が {n_im} 個あります（負の値で表示）．この構造はエネルギー極小でも遷移状態でもありません"
-                         "（高次の鞍点）．先に構造緩和をしてから振動解析をしてください．")
+        notes.append(imaginary_note(sum(1 for f in freqs if f < 0)))
     if lab.get("note"):
         notes.append(lab["note"])
     if sym.get("kind") == "no_table":
-        notes.append("この点群では対称操作を指標表と対応づけられないため，既約表現と IR / Raman 活性はわかりません．")
+        notes.append(tr("この点群では対称操作を指標表と対応づけられないため，既約表現と IR / Raman 活性はわかりません．",
+                        "The symmetry operations of this point group cannot be matched to a character table, so the irreducible "
+                        "representations and the IR / Raman activity are not known."))
     if not scf_res.get("converged", True):
-        notes.append("SCF が収束していないため，振動数は信頼できません．")
+        notes.append(tr("SCF が収束していないため，振動数は信頼できません．",
+                        "The SCF did not converge, so the frequencies are not reliable."))
     linear = sym.get("kind") == "linear"
     return {
         "settings": dict(settings), "method_label": scf_res["method_label"],
@@ -732,7 +779,8 @@ def scan(symbols, coords, settings, r_min, r_max, n_points, emit=_noop):
     not converge gets the usual retry (level shift, damping, Newton).
     """
     if len(symbols) != 2:
-        raise CalcError("needs_diatomic", "結合長の走査は原子 2 個の分子だけでできます．")
+        raise CalcError("needs_diatomic", tr("結合長の走査は原子 2 個の分子だけでできます．",
+                                             "The bond length scan is available only for molecules of two atoms."))
     t0 = time.perf_counter()
     rs = np.linspace(float(r_min), float(r_max), int(n_points))
     quiet = (lambda t, **k: None if t == "scf_iter" else emit(t, **k))
@@ -742,7 +790,8 @@ def scan(symbols, coords, settings, r_min, r_max, n_points, emit=_noop):
         X = scan_geometry(coords, r)
         mol = build_mol(symbols, X, settings)
         mf = make_mf(mol, settings)
-        emit("stage", text=f"点 {i + 1}/{len(rs)}: r = {r:.3f} Å の SCF を計算中…")
+        emit("stage", text=tr(f"点 {i + 1}/{len(rs)}: r = {r:.3f} Å の SCF を計算中…",
+                              f"Point {i + 1}/{len(rs)}: SCF at r = {r:.3f} Å…"))
         run_scf(mf, quiet, label=f"scan r = {r:.4f} A")
         e = float(mf.e_tot)
         conv = bool(mf.converged)
@@ -753,7 +802,9 @@ def scan(symbols, coords, settings, r_min, r_max, n_points, emit=_noop):
         p = {"index": i, "r": float(r), "e_tot_ha": e, "e_tot_ev": e * HARTREE_TO_EV, "converged": conv}
         points.append(p)
         emit("scan_point", **p)
-        emit("progress", fraction=(i + 1) / len(rs), text=f"点 {i + 1}/{len(rs)}: r = {r:.3f} Å，E = {e * HARTREE_TO_EV:.4f} eV")
+        emit("progress", fraction=(i + 1) / len(rs), 
+             text=tr(f"点 {i + 1}/{len(rs)}: r = {r:.3f} Å，E = {e * HARTREE_TO_EV:.4f} eV",
+                     f"Point {i + 1}/{len(rs)}: r = {r:.3f} Å, E = {e * HARTREE_TO_EV:.4f} eV"))
     masses = mol.atom_mass_list(isotope_avg=True)   # as pyscf.hessian.thermo.harmonic_analysis
     mu = float(masses[0] * masses[1] / (masses[0] + masses[1]))
     conv_pts = [p for p in points if p["converged"]]
@@ -764,18 +815,21 @@ def scan(symbols, coords, settings, r_min, r_max, n_points, emit=_noop):
     fit = fit_minimum(points, mu)
     r_cur = float(np.linalg.norm(np.asarray(coords, float)[1] - np.asarray(coords, float)[0]))
     s = settings
-    label = f"{options.theory_label(s)} / {options.basis_label(s['basis'])}，2S = {s['spin']}"
+    comma = tr("，", ", ")      # the page cuts the label at the first comma (panel-scan.js)
+    label = f"{options.theory_label(s)} / {options.basis_label(s['basis'])}{comma}2S = {s['spin']}"
     if s["charge"]:
-        label += f"，電荷 {s['charge']:+d}"
+        label += tr(f"，電荷 {s['charge']:+d}", f", charge {s['charge']:+d}")
     if s["method"] not in ("auto",):
-        label += f"，{options.method_label(s)}"
+        label += f"{comma}{options.method_label(s)}"
     return {"label": label, "settings": dict(s), "method_label": options.method_label(s),
             "theory_label": options.theory_label(s), "atoms": list(symbols),
             "points": points, "minimum": minimum, "fit": fit, "r_current": r_cur,
             "reduced_mass_amu": mu, "timing_s": round(time.perf_counter() - t0, 3)}
 
 
-FIT_NOTE = "曲線の当てはめによる見積もりです．正確な値は ② 構造緩和と ③ 振動解析で求めてください．"
+FIT_NOTE = Text("曲線の当てはめによる見積もりです．正確な値は ② 構造緩和と ③ 振動解析で求めてください．",
+                "This is an estimate from a fit to the curve. For accurate values use ② Geometry optimization and "
+                "③ Vibrational analysis.")
 
 
 def fit_minimum(points, mu_amu):
@@ -795,12 +849,15 @@ def fit_minimum(points, mu_amu):
             "freq_cm": None, "points_used": 0}
     conv = sorted((p for p in points if p["converged"]), key=lambda p: p["r"])
     if len(conv) < 3:
-        return dict(fail, note="収束した点が 3 個未満なので，極小を見積もれません．" + FIT_NOTE)
+        return dict(fail, note=tr("収束した点が 3 個未満なので，極小を見積もれません．",
+                                  "Fewer than 3 points converged, so the minimum cannot be estimated. ") + str(FIT_NOTE))
     k = min(range(len(conv)), key=lambda i: conv[i]["e_tot_ha"])
     if k == 0 or k == len(conv) - 1:
-        where = "短い" if k == 0 else "長い"
-        return dict(fail, note=f"いちばん低い点が走査範囲の{where}側の端にあるので，極小は範囲の外にあるかもしれません．"
-                               f"範囲を広げてもう一度走査してください．" + FIT_NOTE)
+        where = tr("短い", "short") if k == 0 else tr("長い", "long")
+        return dict(fail, note=tr(f"いちばん低い点が走査範囲の{where}側の端にあるので，極小は範囲の外にあるかもしれません．"
+                                  f"範囲を広げてもう一度走査してください．",
+                                  f"The lowest point is at the {where} end of the scanned range, so the minimum may lie outside "
+                                  f"the range. Widen the range and scan again. ") + str(FIT_NOTE))
     lo, hi = max(0, k - 2), min(len(conv), k + 3)
     use = conv[lo:hi]
     r = np.array([p["r"] for p in use])
@@ -815,7 +872,9 @@ def fit_minimum(points, mu_amu):
     roots = [float(np.real(t)) for t in dp.roots if abs(np.imag(t)) < 1e-12 and a <= np.real(t) <= b]
     roots = [t for t in roots if d2p(t) > 0]
     if not roots:
-        return dict(fail, points_used=len(use), note="当てはめた曲線に極小が見つかりませんでした．点を増やすか範囲を変えてください．" + FIT_NOTE)
+        return dict(fail, points_used=len(use), 
+                    note=tr("当てはめた曲線に極小が見つかりませんでした．点を増やすか範囲を変えてください．",
+                            "No minimum was found on the fitted curve. Use more points or change the range. ") + str(FIT_NOTE))
     xe = min(roots, key=abs)
     e_min = float(p(xe) + e.min())
     k_ha = float(d2p(xe))                   # Ha / Å²
@@ -823,4 +882,4 @@ def fit_minimum(points, mu_amu):
     k_si = k_ev * EV_J / 1e-20             # N / m
     freq = float(np.sqrt(k_si / (mu_amu * AMU_KG)) / (2 * np.pi * C_CM_S))
     return {"ok": True, "r_e": float(r0 + xe), "e_min_ha": e_min, "e_min_ev": e_min * HARTREE_TO_EV,
-            "k_ev_per_A2": k_ev, "freq_cm": freq, "points_used": len(use), "note": FIT_NOTE}
+            "k_ev_per_A2": k_ev, "freq_cm": freq, "points_used": len(use), "note": str(FIT_NOTE)}

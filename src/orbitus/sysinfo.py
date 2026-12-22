@@ -26,6 +26,8 @@ import re
 import sys
 import time
 
+from .i18n import Text, plural, tr
+
 MB = 1024 * 1024
 
 # ------------------------------------------------------------------ memory
@@ -270,7 +272,7 @@ def worker_thread_plan(platform, environ, snap, cpus, safe, thread_vars):
 
 
 def thread_plan_text(info, platform=None):
-    """The Japanese log lines of a worker's thread choice (the first events of a worker).
+    """The log lines of a worker's thread choice (the first events of a worker).
 
     macOS outside safe mode: none. PySCF's macOS wheels are built without OpenMP
     (lib.num_threads() is always 1), so "N threads" would be untrue there."""
@@ -278,25 +280,34 @@ def thread_plan_text(info, platform=None):
     if platform == "darwin" and info.get("thread_source") != "safe":
         return []
     cpus = info.get("cpus") or "?"
+    cpu = tr(f"CPU {cpus} 個", f"{cpus} {plural(cpus, 'CPU', 'CPUs')}")
     if platform == "win32" and info.get("commit_available_mb") is not None:
-        mem = f"仮想メモリの空き {info['commit_available_mb'] / 1024:.1f} GB，CPU {cpus} 個"
+        gb = info["commit_available_mb"] / 1024
+        mem = tr(f"仮想メモリの空き {gb:.1f} GB，{cpu}", f"{gb:.1f} GB of virtual memory free, {cpu}")
     elif info.get("available_mb") is not None:
-        mem = f"メモリの空き {info['available_mb'] / 1024:.1f} GB，CPU {cpus} 個"
+        gb = info["available_mb"] / 1024
+        mem = tr(f"メモリの空き {gb:.1f} GB，{cpu}", f"{gb:.1f} GB of memory free, {cpu}")
     else:
-        mem = f"CPU {cpus} 個"
+        mem = cpu
     n = info.get("omp_threads")
     src = info.get("thread_source")
     if src == "safe":
-        lines = [f"この計算は安全モード（1 スレッド）で実行します（{mem}）．"]
+        lines = [tr(f"この計算は安全モード（1 スレッド）で実行します（{mem}）．",
+                    f"This calculation runs in safe mode with 1 thread ({mem}).")]
     elif n:
-        note = "，OMP_NUM_THREADS の設定による" if src == "user" else ""
-        lines = [f"この計算は {n} スレッドで実行します（{mem}{note}）．"]
+        note = tr("，OMP_NUM_THREADS の設定による", ", set by OMP_NUM_THREADS") if src == "user" else ""
+        lines = [tr(f"この計算は {n} スレッドで実行します（{mem}{note}）．",
+                    f"This calculation runs with {n} {plural(n, 'thread', 'threads')} ({mem}{note}).")]
     else:
-        lines = [f"この計算のスレッド数は，計算ライブラリの既定のままです（{mem}）．"]
+        lines = [tr(f"この計算のスレッド数は，計算ライブラリの既定のままです（{mem}）．",
+                    f"This calculation uses the default number of threads of the calculation library ({mem}).")]
     if info.get("low_commit"):
-        lines.append("警告: 仮想メモリの空きが少なくなっています．計算が途中で止まることがあります．"
-                     "ほかのアプリを閉じるか，システムドライブ（C:）の空き容量を増やしてください"
-                     "（空きが少ないと Windows はページファイルを大きくできません）．")
+        lines.append(tr("警告: 仮想メモリの空きが少なくなっています．計算が途中で止まることがあります．"
+                        "ほかのアプリを閉じるか，システムドライブ（C:）の空き容量を増やしてください"
+                        "（空きが少ないと Windows はページファイルを大きくできません）．",
+                        "Warning: little virtual memory is free. The calculation may stop partway. "
+                        "Close other apps, or free up space on the system drive (C:). "
+                        "When the drive has little free space, Windows cannot enlarge the page file."))
     return lines
 
 
@@ -329,53 +340,78 @@ def max_memory_mb():
 
 # --------------------------------------------------------------- exit codes
 
-# Windows NTSTATUS values (unsigned) -> (class, name, Japanese explanation)
+# Windows NTSTATUS values (unsigned) -> (class, name, explanation in both languages)
 _NTSTATUS = {
     0xC0000005: ("crash", "STATUS_ACCESS_VIOLATION",
-                 "ネイティブのライブラリが不正なメモリにアクセスしました"),
+                 Text("ネイティブのライブラリが不正なメモリにアクセスしました",
+                      "a native library accessed memory that does not belong to it")),
     0xC000001D: ("crash", "STATUS_ILLEGAL_INSTRUCTION",
-                 "この CPU で実行できない命令に出会いました"),
-    0xC00000FD: ("crash", "STATUS_STACK_OVERFLOW", "スタックがあふれました"),
+                 Text("この CPU で実行できない命令に出会いました",
+                      "it met an instruction that this CPU cannot run")),
+    0xC00000FD: ("crash", "STATUS_STACK_OVERFLOW", Text("スタックがあふれました",
+                                                        "the stack overflowed")),
     0xC0000409: ("crash", "STATUS_STACK_BUFFER_OVERRUN, fail-fast / abort",
-                 "ライブラリがエラーを検出して処理を強制的に打ち切りました"),
-    0xC0000017: ("memory", "STATUS_NO_MEMORY", "メモリを確保できませんでした"),
+                 Text("ライブラリがエラーを検出して処理を強制的に打ち切りました",
+                      "a library detected an error and forced the process to stop")),
+    0xC0000017: ("memory", "STATUS_NO_MEMORY", Text("メモリを確保できませんでした",
+                                                    "memory could not be allocated")),
     0xC000012D: ("memory", "STATUS_COMMITMENT_LIMIT",
-                 "Windows のメモリの割り当て上限（仮想メモリを含む）に達しました"),
+                 Text("Windows のメモリの割り当て上限（仮想メモリを含む）に達しました",
+                      "the memory allocation limit of Windows (including virtual memory) was reached")),
     0xC0000135: ("crash", "STATUS_DLL_NOT_FOUND",
-                 "必要な DLL が見つかりませんでした（インストールが壊れている可能性があります）"),
+                 Text("必要な DLL が見つかりませんでした（インストールが壊れている可能性があります）",
+                      "a required DLL was not found (the installation may be damaged)")),
     0xC0000142: ("crash", "STATUS_DLL_INIT_FAILED",
-                 "DLL の初期化に失敗しました（メモリやインストールの問題の可能性があります）"),
-    0xC000013A: ("killed", "STATUS_CONTROL_C_EXIT", "Ctrl+C などで中断されました"),
-    0xC0000374: ("crash", "STATUS_HEAP_CORRUPTION", "ヒープ（メモリの管理領域）が壊れていることが検出されました"),
+                 Text("DLL の初期化に失敗しました（メモリやインストールの問題の可能性があります）",
+                      "a DLL could not be initialized (possibly a problem with memory or with the installation)")),
+    0xC000013A: ("killed", "STATUS_CONTROL_C_EXIT", Text("Ctrl+C などで中断されました",
+                                                         "it was interrupted by Ctrl+C or a similar signal")),
+    0xC0000374: ("crash", "STATUS_HEAP_CORRUPTION", Text("ヒープ（メモリの管理領域）が壊れていることが検出されました",
+                                                         "damage to the heap (the memory management area) was detected")),
     0xE06D7363: ("crash", "uncaught C++ exception",
-                 "ネイティブのライブラリで C++ の例外が処理されないまま残りました"),
-    0x40000015: ("crash", "STATUS_FATAL_APP_EXIT, abort", "ライブラリがエラーを検出して処理を打ち切りました (abort)"),
+                 Text("ネイティブのライブラリで C++ の例外が処理されないまま残りました",
+                      "a C++ exception in a native library was not handled")),
+    0x40000015: ("crash", "STATUS_FATAL_APP_EXIT, abort", Text("ライブラリがエラーを検出して処理を打ち切りました (abort)",
+                                                               "a library detected an error and stopped the process (abort)")),
     0xC000007B: ("crash", "STATUS_INVALID_IMAGE_FORMAT",
-                 "DLL が壊れているか形式が違います（インストールが壊れている可能性があります）"),
+                 Text("DLL が壊れているか形式が違います（インストールが壊れている可能性があります）",
+                      "a DLL is damaged or has the wrong format (the installation may be damaged)")),
 }
 
 # POSIX signals by name (the numbers differ between macOS and Linux, e.g. SIGBUS 10 / 7)
 _SIGNALS = {
-    "SIGKILL": ("killed", "OS またはほかのプログラムに強制終了されました"),
-    "SIGTERM": ("killed", "終了の指示を受けて止まりました"),
-    "SIGINT": ("killed", "Ctrl+C などで中断されました"),
-    "SIGSEGV": ("crash", "ネイティブのライブラリが不正なメモリにアクセスしました"),
-    "SIGBUS": ("crash", "ネイティブのライブラリが不正なメモリにアクセスしました (bus error)"),
-    "SIGABRT": ("crash", "ライブラリがエラーを検出して処理を打ち切りました (abort)"),
-    "SIGILL": ("crash", "この CPU で実行できない命令に出会いました"),
-    "SIGFPE": ("crash", "数値演算の例外で止まりました"),
+    "SIGKILL": ("killed", Text("OS またはほかのプログラムに強制終了されました",
+                               "it was forced to quit by the OS or by another program")),
+    "SIGTERM": ("killed", Text("終了の指示を受けて止まりました",
+                               "it stopped because it was told to quit")),
+    "SIGINT": ("killed", Text("Ctrl+C などで中断されました",
+                              "it was interrupted by Ctrl+C or a similar signal")),
+    "SIGSEGV": ("crash", Text("ネイティブのライブラリが不正なメモリにアクセスしました",
+                              "a native library accessed memory that does not belong to it")),
+    "SIGBUS": ("crash", Text("ネイティブのライブラリが不正なメモリにアクセスしました (bus error)",
+                             "a native library accessed memory that does not belong to it (bus error)")),
+    "SIGABRT": ("crash", Text("ライブラリがエラーを検出して処理を打ち切りました (abort)",
+                              "a library detected an error and stopped the process (abort)")),
+    "SIGILL": ("crash", Text("この CPU で実行できない命令に出会いました",
+                             "it met an instruction that this CPU cannot run")),
+    "SIGFPE": ("crash", Text("数値演算の例外で止まりました",
+                             "it stopped because of an arithmetic exception")),
 }
 # signal numbers that are the same on macOS and Linux, used when decoding for another platform
 _POSIX_COMMON = {9: "SIGKILL", 15: "SIGTERM", 2: "SIGINT", 11: "SIGSEGV", 6: "SIGABRT", 4: "SIGILL", 8: "SIGFPE"}
 
 _SMALL = {
-    1: ("crash", "exit code 1", "ライブラリがエラーで処理を終了しました (exit(1))"),
-    3: ("crash", "abort", "ライブラリがエラーを検出して処理を打ち切りました (abort)"),
+    1: ("crash", "exit code 1", Text("ライブラリがエラーで処理を終了しました (exit(1))",
+                                     "a library ended the process with an error (exit(1))")),
+    3: ("crash", "abort", Text("ライブラリがエラーを検出して処理を打ち切りました (abort)",
+                               "a library detected an error and stopped the process (abort)")),
 }
 # Windows: exit(1) of a library, Task Manager's "End task" and a failure while
 # multiprocessing starts the worker all give 1
-_WIN_EXIT1_JA = "ライブラリが処理を終了させたか，プロセスが外部から終了されました"
-_MAC_SIGKILL_JA = "OS によってプロセスが終了されました．メモリ不足はその原因の一つとして考えられます"
+_WIN_EXIT1 = Text("ライブラリが処理を終了させたか，プロセスが外部から終了されました",
+                  "a library ended the process, or the process was ended from outside")
+_MAC_SIGKILL = Text("OS によってプロセスが終了されました．メモリ不足はその原因の一つとして考えられます",
+                    "the OS ended the process. A lack of memory is one possible cause")
 
 
 def _signal_name(n, platform):
@@ -392,44 +428,51 @@ def _signal_name(n, platform):
 
 # names carry no parentheses: they appear inside （…） in the job's error message
 def decode_exit_code(code, platform=None):
-    """``Process.exitcode`` -> {"class", "name", "ja", "code", "hex"}.
+    """``Process.exitcode`` -> {"class", "name", "ja", "en", "code", "hex"}
+    (``ja``, ``en``: the explanation, a clause without its full stop).
 
     Classes: memory, crash, killed, unknown. Windows NTSTATUS values may come as
     unsigned (3221225477) or signed (-1073741819) ints; small negative values are
     POSIX signals (multiprocessing reports a process killed by signal N as -N; on
     Windows its own terminate() also reports -15)."""
     platform = platform or sys.platform
-    out = {"code": code, "hex": None, "class": "unknown", "name": "unknown", "ja": "原因は分かりません"}
+    out = {"code": code, "hex": None, "class": "unknown", "name": "unknown"}
+
+    def result(why, **more):
+        return {**out, **more, "ja": why.ja, "en": why.en}
+
     if code is None:
-        out.update(name="no exit code", ja="終了コードが得られませんでした")
-        return out
+        return result(Text("終了コードが得られませんでした", "no exit code was available"), name="no exit code")
     try:
         code = int(code)
     except (TypeError, ValueError):
-        return out
+        return result(Text("原因は分かりません", "the cause is unknown"))
     out["code"] = code
     u = code & 0xFFFFFFFF
     if not -64 <= code < 0:              # no hex for POSIX signals
         out["hex"] = f"0x{u:08X}"
     if u in _NTSTATUS:
-        cls, name, ja = _NTSTATUS[u]
+        cls, name, why = _NTSTATUS[u]
     elif -64 <= code < 0:
         name = _signal_name(-code, platform)
-        cls, ja = _SIGNALS.get(name, ("crash", f"シグナル {-code} ({name}) で止まりました"))
+        cls, why = _SIGNALS.get(name, ("crash", Text(f"シグナル {-code} ({name}) で止まりました",
+                                                     f"it was stopped by signal {-code} ({name})")))
         if name == "SIGKILL" and platform == "darwin":
-            ja = _MAC_SIGKILL_JA
+            why = _MAC_SIGKILL
     elif code in _SMALL:
-        cls, name, ja = _SMALL[code]
+        cls, name, why = _SMALL[code]
         if code == 1 and platform == "win32":
-            ja = _WIN_EXIT1_JA
+            why = _WIN_EXIT1
     elif code == 0:
-        cls, name, ja = "unknown", "exit code 0 without a result", "結果を返さずに終了しました"
+        cls, name = "unknown", "exit code 0 without a result"
+        why = Text("結果を返さずに終了しました", "it ended without returning a result")
     elif u >= 0xC0000000:
-        cls, name, ja = "crash", f"NTSTATUS 0x{u:08X}", f"Windows の例外 0x{u:08X} で止まりました"
+        cls, name = "crash", f"NTSTATUS 0x{u:08X}"
+        why = Text(f"Windows の例外 0x{u:08X} で止まりました", f"it was stopped by the Windows exception 0x{u:08X}")
     else:
-        cls, name, ja = "unknown", f"exit code {code}", f"終了コード {code} で止まりました"
-    out.update({"class": cls, "name": name, "ja": ja})
-    return out
+        cls, name = "unknown", f"exit code {code}"
+        why = Text(f"終了コード {code} で止まりました", f"it stopped with exit code {code}")
+    return result(why, name=name, **{"class": cls})
 
 
 # ------------------------------------------------- allocation failures in text

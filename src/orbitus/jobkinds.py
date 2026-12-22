@@ -17,8 +17,10 @@ import importlib
 from dataclasses import dataclass
 from typing import Callable
 
-# structure kinds and their Japanese names (for the "wrong_structure_kind" refusal)
-STRUCTURE_KIND_NAMES = {"molecule": "分子", "crystal": "結晶"}
+from .i18n import Text
+
+# structure kinds and their names (for the "wrong_structure_kind" refusal)
+STRUCTURE_KIND_NAMES = {"molecule": Text("分子", "molecule"), "crystal": Text("結晶", "crystal")}
 
 
 @dataclass(frozen=True)

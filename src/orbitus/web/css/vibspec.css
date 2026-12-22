@@ -46,3 +46,9 @@ input.vs-num.vs-bad { border-color: var(--danger, #C0392B); outline: 2px solid r
 .vs-cond { font-size: 13px; color: var(--ink-2); margin: 2px 0 6px; }
 .vs-cond-old { background: var(--warn-soft); border-radius: 6px; padding: 2px 6px; }
 table.vs-thermo th, table.vs-thermo td { padding: 3px 6px; font-size: 12.5px; }
+/* English: longer column heads must not squeeze "2 × A1" onto two lines */
+html[lang="en"] table.vs-sel-table td:first-child { white-space: nowrap; }
+/* English: "Pressure P" starts the second line together with its field */
+html[lang="en"] .vs-ctl input[data-vs="T"] + .vs-unit { flex: 1 0 35%; }
+html[lang="en"] .vs-ctl input[data-vs="T"] + .vs-unit + .vs-lbl { margin-left: 0 !important; min-width: 98px; }
+html[lang="en"] .vs-ctl label:has(+ input[data-vs="T"]) { min-width: 98px; }

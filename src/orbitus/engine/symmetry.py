@@ -7,7 +7,7 @@ PyPI). It uses CrystOD's public API (``crystod.mol.get_symmetry``,
 ``mo_diagram_pyscf._ao_representation``, ``_atom_permutation``); the upper
 bound ``CrystOD<0.6`` in pyproject.toml protects them.
 
-Every failure here degrades to "no labels" plus a Japanese note; it never
+Every failure here degrades to "no labels" plus a note; it never
 breaks a calculation.
 
 Kinds of point group (``point_group.kind`` of the API):
@@ -27,12 +27,15 @@ Kinds of point group (``point_group.kind`` of the API):
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 import threading
+import warnings
 
 import numpy as np
 
+from ..i18n import Text, plural, tr
 from . import xyzio
 
 HARTREE_TO_EV = 27.211386245988
@@ -134,6 +137,122 @@ def _centre_of_mass(symbols, coords):
 
 _PATCH_LOCK = threading.Lock()
 EIGEN_TOLERANCES = (0.01, 0.03, 0.1, 1e-4)   # 1e-4 last: on ties the earlier result is kept
+MIN_TOLERANCE = 0.001            # Å; the tolerance is not halved below this value
+
+
+class OpenOperations(Exception):
+    """The operations found within the tolerance are not a group."""
+
+
+def _is_open(exc):
+    return isinstance(exc, UserWarning) and "matrices have been generated" in str(exc)
+
+
+@contextlib.contextmanager
+def closed_operations():
+    """Raise ``OpenOperations`` where pymatgen would multiply operations for ever.
+
+    ``generate_full_symmops`` multiplies the operations found within the
+    distance tolerance until nothing new comes out. For a slightly distorted
+    molecule they need not form a group; from 1000 matrices on it warns at
+    every step, but never stops. The warning is issued inside that loop, so
+    turning it (and no other one) into an error ends the loop.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=r"\d+ matrices have been generated", category=UserWarning)
+        try:
+            yield
+        except UserWarning as exc:
+            if not _is_open(exc):
+                raise
+            raise OpenOperations(str(exc)) from None
+
+
+def _halved(tol):
+    """The next smaller tolerance to try, or None when there is none."""
+    return max(tol / 2.0, MIN_TOLERANCE) if tol > MIN_TOLERANCE else None
+
+
+def crystod_symmetry(molecule, tol):
+    """``crystod.mol.get_symmetry`` that always ends: ``(schoenflies, operations, tolerance used)``.
+
+    The tolerance is halved as long as the operations do not close
+    (``OpenOperations`` when they do not even at ``MIN_TOLERANCE``).
+    """
+    from crystod import mol as cmol
+    while True:
+        try:
+            with _PATCH_LOCK, closed_operations():
+                sch, ops = cmol.get_symmetry(molecule, tol)
+            return str(sch), ops, tol
+        except OpenOperations:
+            tol = _halved(tol)
+            if tol is None:
+                raise
+
+
+def _determine(symbols, X0, tol):
+    """``(schoenflies, ops, note)`` where the name and the number of operations agree.
+
+    pymatgen can name a cubic group from a few operations (an S6 complex is
+    called Th, a Th complex Th with only its 6 S6 operations):
+    ``_repair_group`` then finds the right name, with a note. Where even that
+    does not agree, the operations are not a group: ``OpenOperations``.
+    """
+    sch, ops = _detect(symbols, X0, tol)
+    ops = [_snap_operation(R) for R in ops]
+    note = ""
+    if "*" not in sch and sch != "C1" and group_order(sch) != len(ops):
+        sch, ops, note = _repair_group(symbols, X0, sch, ops, tol)
+        if sch != "C1" and group_order(sch) != len(ops):
+            raise OpenOperations(f"{sch} with {len(ops)} operations")
+    return sch, ops, note
+
+
+def _detect_closed(symbols, X0, tol):
+    """``_determine`` with a smaller tolerance where the operations are not a group.
+
+    Returns ``(schoenflies, ops, tolerance used, note)``. The tolerance is
+    halved, not below ``MIN_TOLERANCE``, until the detection gives a group;
+    C1 when none does. Without such a failure the tolerance is unchanged and
+    the note is that of ``_determine``.
+    """
+    try:
+        sch, ops, note = _determine(symbols, X0, tol)
+        return sch, ops, tol, note
+    except OpenOperations:
+        pass
+    asked = tol
+    while (smaller := _halved(tol)) is not None:
+        tol = smaller
+        try:
+            sch, ops, note = _determine(symbols, X0, tol)
+        except Exception:  # noqa: BLE001 - still no group: try the next one
+            continue
+        return sch, ops, tol, _join_notes(Text(
+            f"許容誤差 {asked:g} Å では，見つかった対称操作が 1 つの点群になりませんでした．"
+            f"許容誤差を {tol:g} Å に下げて点群を決めています．",
+            f"With a tolerance of {asked:g} Å, the symmetry operations found do not form a point group. "
+            f"The point group was determined with a smaller tolerance of {tol:g} Å."), note)
+    lowered = tol < asked
+    return "C1", [np.eye(3)], tol, Text(
+        f"許容誤差 {asked:g} Å では，見つかった対称操作が 1 つの点群になりませんでした．"
+        + (f"許容誤差を {tol:g} Å まで下げても決まらないため，" if lowered else "")
+        + "対称性のない構造（C1）として扱います．",
+        f"With a tolerance of {asked:g} Å, the symmetry operations found do not form a point group. "
+        + (f"Smaller tolerances down to {tol:g} Å do not help either. " if lowered else "")
+        + "The structure is treated as having no symmetry (C1).")
+
+
+def usable_tolerance(symbols, coords, tol):
+    """The tolerance ``analyze`` really uses for this structure (``tol`` itself in nearly every case)."""
+    X = np.array(coords, float)
+    if len(symbols) < 2:
+        return tol
+    try:
+        return _detect_closed(list(symbols), X - _centre_of_mass(symbols, X), tol)[2]
+    except Exception:  # noqa: BLE001 - no point group at all: ``analyze`` keeps the tolerance
+        return tol
 
 
 def _detect(symbols, X0, tol):
@@ -146,7 +265,8 @@ def _detect(symbols, X0, tol):
     tolerance. CrystOD does not pass that parameter, so the analyzer class is
     wrapped for the duration of the call. Every operation found is still
     checked by pymatgen against the distance tolerance, so the group with the
-    most operations is a genuine symmetry group within ``tol``.
+    most operations is a genuine symmetry group within ``tol``. Where they do
+    not close into a group, ``OpenOperations`` is raised (``closed_operations``).
 
     The opposite failure needs a tiny tolerance: two moments that are equal by
     accident (cyclopentadiene, C2v: 0.5036 and 0.5102 normalised) make every
@@ -160,7 +280,7 @@ def _detect(symbols, X0, tol):
     from crystod import mol as cmol
     molecule = Molecule(symbols, X0)
     best = None
-    with _PATCH_LOCK:
+    with _PATCH_LOCK, closed_operations():
         original = pa.PointGroupAnalyzer
         try:
             for et in EIGEN_TOLERANCES:
@@ -173,7 +293,7 @@ def _detect(symbols, X0, tol):
                 try:
                     sch, ops = cmol.get_symmetry(molecule, tol)
                 except BaseException as exc:
-                    if isinstance(exc, KeyboardInterrupt):
+                    if isinstance(exc, KeyboardInterrupt) or _is_open(exc):
                         raise
                     continue
                 sch = str(sch)
@@ -285,14 +405,14 @@ def _crystod_frame(symbols, X, tol):
     from crystod import mol as cmol
     from crystod.molecular_salc import _match_operations, _table_operations_cartesian, point_group_table
     m = Molecule(symbols, X)
-    sch, ops = cmol.get_symmetry(m.get_centered_molecule(), tol)
-    hm = cmol.SCHOENFLIES_TO_HM.get(str(sch))
+    sch, ops, _ = crystod_symmetry(m.get_centered_molecule(), tol)
+    hm = cmol.SCHOENFLIES_TO_HM.get(sch)
     if hm is None:
         return None, None, None
     ct = point_group_table(hm)
     table_ops, table_classes = _table_operations_cartesian(ct)
     U, _ = _match_operations(ops, table_ops, table_classes)
-    return (np.asarray(X) - np.asarray(m.center_of_mass)) @ np.asarray(U).T, np.asarray(U, float), str(sch)
+    return (np.asarray(X) - np.asarray(m.center_of_mass)) @ np.asarray(U).T, np.asarray(U, float), sch
 
 
 def _crystod_input(X):
@@ -401,7 +521,15 @@ def _group_average(symbols, coords, ops, tol, max_iter=8):
     return X, True
 
 
+def _join_notes(first, second):
+    """Two notes (``Text`` or "") one after the other."""
+    if not first or not second:
+        return first or second
+    return Text(first.ja + second.ja, first.en + " " + second.en)
+
+
 def _point_group_dict(**kw):
+    # "note" is "" or a Text: the point group of a structure outlives a change of the language
     base = {"schoenflies": "C1", "label_html": "C<sub>1</sub>", "order": 1, "kind": "c1",
             "irreps": ["A"], "tolerance": 0.1, "symmetrized": False, "max_shift": 0.0, "note": ""}
     base.update(kw)
@@ -415,7 +543,9 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
     Returns ``(working_coords, point_group, symdata)``: the working geometry
     (Å), the ``point_group`` object of the API, and a picklable dict that the
     labelling functions need (``kind``, ``hm``, ``ops`` (list of 3x3 in the
-    working frame), ``classes``, ``tolerance``, ``schoenflies``).
+    working frame), ``classes``, ``tolerance``, ``schoenflies``). The two
+    ``tolerance`` entries hold the value really used, which is smaller than
+    ``tolerance`` when the operations found with that do not form a group.
     """
     symbols = list(symbols)
     X0 = np.array(coords, float)
@@ -433,25 +563,18 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
 
     try:
         from crystod import mol as cmol
-        schoenflies, ops = _detect(symbols, X0, tol)
-        ops = [_snap_operation(R) for R in ops]
+        schoenflies, ops, tol, group_note = _detect_closed(symbols, X0, tol)
+        sym["tolerance"] = tol
     except BaseException as exc:  # SystemExit from CrystOD, pymatgen errors
         if isinstance(exc, KeyboardInterrupt):
             raise
         pg = _point_group_dict(kind="no_table", schoenflies="?", label_html="?", order=None, irreps=[],
                                tolerance=tol,
-                               note=f"点群を判定できませんでした（{type(exc).__name__}）．既約表現のラベルはつけません．")
+                               note=Text(f"点群を判定できませんでした（{type(exc).__name__}）．既約表現のラベルはつけません．",
+                                         f"The point group could not be determined ({type(exc).__name__}). "
+                                         "No labels of irreducible representations are given."))
         sym.update(kind="no_table", schoenflies="?")
         return X0, pg, sym
-
-    # ---- the name must fit the operations (pymatgen can name a cubic group
-    # from a few operations: an S6 complex is called Th, a Th complex Th with
-    # only its 6 S6 operations)
-    group_note = ""
-    if "*" not in schoenflies and schoenflies != "C1" and group_order(schoenflies) != len(ops):
-        schoenflies, ops, group_note = _repair_group(symbols, X0, schoenflies, ops, tol)
-        if schoenflies == "C1":
-            return X0, _point_group_dict(tolerance=tol, note=group_note), sym
 
     # ---- linear molecules
     if "*" in schoenflies:
@@ -475,12 +598,12 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
                 X, did = Xs, True
         pg = _point_group_dict(schoenflies=name, label_html=label_html(name), order=None, kind="linear",
                                irreps=(["Σg+", "Σu+", "Πg", "Πu", "Δg", "Δu"] if centro else ["Σ+", "Π", "Δ"]),
-                               tolerance=tol, symmetrized=did, max_shift=shift)
+                               tolerance=tol, symmetrized=did, max_shift=shift, note=group_note)
         sym.update(kind="linear", schoenflies=name, centro=centro, symmetrized=did)
         return X, pg, sym
 
     if schoenflies == "C1":
-        pg = _point_group_dict(tolerance=tol)
+        pg = _point_group_dict(tolerance=tol, note=group_note)
         return X0, pg, sym
 
     # ---- groups with a CrystOD character table
@@ -506,7 +629,9 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
                     shift = float(np.max(np.linalg.norm(Xs - X, axis=1)))
                     X, did = Xs, True
                 else:
-                    note = group_note + "対称化に失敗しました（原子の対応がとれません）．入力の構造をそのまま使います．"
+                    note = _join_notes(group_note, Text(
+                        "対称化に失敗しました（原子の対応がとれません）．入力の構造をそのまま使います．",
+                        "The symmetrization failed (the atoms cannot be mapped onto each other). The input structure is used as it is."))
             if _crystod_step:
                 X = _crystod_convention(symbols, X, schoenflies, table_ops, table_classes, tol)
             irreps = list(ct["character_table"])
@@ -519,12 +644,16 @@ def analyze(symbols, coords, tolerance=0.1, symmetrize=True, _crystod_step=True)
         except BaseException as exc:
             if isinstance(exc, KeyboardInterrupt):
                 raise
-            note = (f"点群 {schoenflies} の対称操作を指標表と対応づけられませんでした．"
-                    "許容誤差を変えると判定できることがあります．既約表現のラベルはつけません．")
-            return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, (group_note + note), sym)
+            note = Text(f"点群 {schoenflies} の対称操作を指標表と対応づけられませんでした．"
+                        "許容誤差を変えると判定できることがあります．既約表現のラベルはつけません．",
+                        f"The symmetry operations of the point group {schoenflies} could not be matched to its character table. "
+                        "Another tolerance may help. No labels of irreducible representations are given.")
+            return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, _join_notes(group_note, note), sym)
 
-    note = f"点群 {schoenflies} の指標表が CrystOD にないため，既約表現のラベルはつけません．"
-    return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, (group_note + note), sym)
+    note = Text(f"点群 {schoenflies} の指標表が CrystOD にないため，既約表現のラベルはつけません．",
+                f"CrystOD has no character table for the point group {schoenflies}, so no labels of irreducible "
+                "representations are given.")
+    return _no_table(symbols, X0, schoenflies, ops, tol, symmetrize, _join_notes(group_note, note), sym)
 
 
 # ------------------------------------------------- name/operation consistency
@@ -697,16 +826,23 @@ def _repair_group(symbols, X0, schoenflies, ops, tol):
         if name == schoenflies:
             note = ""
         else:
-            note = (f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
-                    f"対称操作を数え直して点群 {name} としました．")
+            note = Text(f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
+                        f"対称操作を数え直して点群 {name} としました．",
+                        f"The automatically determined point group {schoenflies} does not agree with the number of symmetry "
+                        f"operations found. The operations were counted again, and the point group {name} is used.")
         return name, full, note
     own = group_name(ops) if ops else None
     if own is not None and group_order(own) == len(ops):
-        note = (f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
-                f"見つかった {len(ops)} 個の対称操作がつくる点群 {own} としました．")
+        note = Text(f"自動判定の点群 {schoenflies} は見つかった対称操作の数と合わないため，"
+                    f"見つかった {len(ops)} 個の対称操作がつくる点群 {own} としました．",
+                    f"The automatically determined point group {schoenflies} does not agree with the number of symmetry "
+                    f"operations found. The point group {own}, formed by the {len(ops)} operations found, is used.")
         return own, ops, note
-    note = (f"点群 {schoenflies} と判定されましたが，見つかった対称操作は {len(ops)} 個で，"
-            f"この点群の位数 {group_order(schoenflies)} と合いません．既約表現のラベルはつけません．")
+    note = Text(f"点群 {schoenflies} と判定されましたが，見つかった対称操作は {len(ops)} 個で，"
+                f"この点群の位数 {group_order(schoenflies)} と合いません．既約表現のラベルはつけません．",
+                f"The point group was determined as {schoenflies}, but {len(ops)} symmetry "
+                f"{plural(len(ops), 'operation was', 'operations were')} found, which does not agree with the order "
+                f"{group_order(schoenflies)} of this group. No labels of irreducible representations are given.")
     return schoenflies, ops, note
 
 
@@ -882,7 +1018,8 @@ def mo_labels(mol, sym, mo_coeff, mo_energy):
         if kind == "no_table":
             return (*empty, "")
         if mol.cart:
-            return (*empty, "直交座標型の基底関数ではラベルをつけられません．")
+            return (*empty, tr("直交座標型の基底関数ではラベルをつけられません．",
+                               "The orbitals cannot be labeled with Cartesian basis functions."))
         S = mol.intor_symmetric("int1e_ovlp")
         if kind == "atom":
             return _atom_mo_labels(mol, S, mo_coeff)
@@ -896,7 +1033,8 @@ def mo_labels(mol, sym, mo_coeff, mo_energy):
     except BaseException as exc:
         if isinstance(exc, KeyboardInterrupt):
             raise
-        return (*empty, f"既約表現のラベルづけに失敗しました（{type(exc).__name__}: {exc}）．")
+        return (*empty, tr(f"既約表現のラベルづけに失敗しました（{type(exc).__name__}: {exc}）．",
+                           f"Labeling with irreducible representations failed ({type(exc).__name__}: {exc})."))
     return (*empty, "")
 
 
@@ -926,7 +1064,9 @@ def _table_mo_labels(mol, S, C, e, coords, symbols, sym, ptol):
     G = _ao_rep_list(mol, ops, coords, symbols, ptol)
     if G is None:
         n = C.shape[1]
-        return [""] * n, [""] * n, "構造が点群の対称性をもたないため，軌道のラベルをつけられません．"
+        return [""] * n, [""] * n, tr(
+            "構造が点群の対称性をもたないため，軌道のラベルをつけられません．",
+            "The structure does not have the symmetry of the point group, so the orbitals cannot be labeled.")
     SG = [S @ Gk for Gk in G]
     n = C.shape[1]
     e_ev = np.asarray(e) * HARTREE_TO_EV
@@ -960,7 +1100,9 @@ def _table_mo_labels(mol, S, C, e, coords, symbols, sym, ptol):
         labels[int(i)] = labels_sorted[pos]
     note = ""
     if unclear:
-        note = f"{unclear} 個の軌道は既約表現をはっきり決められなかったため，ラベルを空にしています．"
+        note = tr(f"{unclear} 個の軌道は既約表現をはっきり決められなかったため，ラベルを空にしています．",
+                  f"{unclear} {plural(unclear, 'orbital has', 'orbitals have')} no label, because the irreducible representation "
+                  "could not be determined clearly.")
     return irreps, labels, note
 
 
@@ -978,7 +1120,9 @@ def _linear_mo_labels(mol, S, C, coords, symbols, sym, ptol):
     if sym.get("centro"):
         perm = atom_permutation(coords, symbols, -np.eye(3), ptol)
         if perm is None:
-            return [""] * n, [""] * n, "構造が反転対称をもたないため，軌道のラベルをつけられません．"
+            return [""] * n, [""] * n, tr(
+                "構造が反転対称をもたないため，軌道のラベルをつけられません．",
+                "The structure has no inversion symmetry, so the orbitals cannot be labeled.")
         parity = np.einsum("pi,pq,qi->i", C, S @ _ao_rep(mol, -np.eye(3), perm), C)
     irreps = []
     unclear = 0
@@ -1003,7 +1147,9 @@ def _linear_mo_labels(mol, S, C, coords, symbols, sym, ptol):
             dims[lab] = 1 if lab.startswith("σ") else 2
     e_order = list(range(n))  # PySCF orbitals are in energy order
     labels = _numbered([irreps[i] for i in e_order], dims)
-    note = f"{unclear} 個の軌道は σ，π，δ を決められなかったため，ラベルを空にしています．" if unclear else ""
+    note = tr(f"{unclear} 個の軌道は σ，π，δ を決められなかったため，ラベルを空にしています．",
+              f"{unclear} {plural(unclear, 'orbital has', 'orbitals have')} no label, because σ, π or δ could not be "
+              "determined.") if unclear else ""
     return irreps, labels, note
 
 
@@ -1036,7 +1182,8 @@ def _atom_mo_labels(mol, S, C):
         k = count.get(lab, 0)
         count[lab] = k + 1
         labels.append(f"{l + 1 + k // (2 * l + 1)}{lab}")
-    note = f"{unclear} 個の軌道は s，p，d を決められませんでした．" if unclear else ""
+    note = tr(f"{unclear} 個の軌道は s，p，d を決められませんでした．",
+              f"s, p or d could not be determined for {unclear} {plural(unclear, 'orbital', 'orbitals')}.") if unclear else ""
     return irreps, labels, note
 
 
@@ -1107,7 +1254,9 @@ def vib_labels(symbols, coords_ang, masses, freqs_cm, modes_cart, sym):
         if isinstance(exc, KeyboardInterrupt):
             raise
         out.update(irreps=[""] * nm, ir=[None] * nm, raman=[None] * nm, gamma=[], gamma_text="", gamma_html="",
-                   note=f"振動モードの既約表現を決められませんでした（{type(exc).__name__}: {exc}）．")
+                   note=tr(f"振動モードの既約表現を決められませんでした（{type(exc).__name__}: {exc}）．",
+                           "The irreducible representations of the normal modes could not be determined "
+                           f"({type(exc).__name__}: {exc})."))
     return out
 
 
@@ -1124,7 +1273,9 @@ def _vib_table(out, symbols, coords, Q, sets, sym, ptol):
     for R in ops:
         perm = atom_permutation(coords, symbols, R, ptol)
         if perm is None:
-            out["note"] = "構造が点群の対称性をもたないため，振動モードの既約表現を決められません．"
+            out["note"] = tr("構造が点群の対称性をもたないため，振動モードの既約表現を決められません．",
+                             "The structure does not have the symmetry of the point group, so the irreducible "
+                             "representations of the normal modes cannot be determined.")
             return
         P = np.zeros((n, n))
         for j, i in enumerate(perm):
@@ -1168,7 +1319,9 @@ def _vib_table(out, symbols, coords, Q, sets, sym, ptol):
             else:
                 unclear += 1
     if unclear:
-        out["note"] = f"{unclear} 個の振動モードは既約表現をはっきり決められませんでした．"
+        out["note"] = tr(f"{unclear} 個の振動モードは既約表現をはっきり決められませんでした．",
+                         "The irreducible representation could not be determined clearly for "
+                         f"{unclear} {plural(unclear, 'normal mode', 'normal modes')}.")
 
 
 def _vib_linear(out, symbols, coords, Q, sym, ptol):
@@ -1185,7 +1338,9 @@ def _vib_linear(out, symbols, coords, Q, sym, ptol):
     if centro:
         perm = atom_permutation(coords, symbols, -np.eye(3), ptol)
         if perm is None:
-            out["note"] = "構造が反転対称をもたないため，振動モードの既約表現を決められません．"
+            out["note"] = tr("構造が反転対称をもたないため，振動モードの既約表現を決められません．",
+                             "The structure has no inversion symmetry, so the irreducible representations of the "
+                             "normal modes cannot be determined.")
             return
         P = np.zeros((n, n))
         for j, i in enumerate(perm):
@@ -1221,8 +1376,10 @@ def _vib_linear(out, symbols, coords, Q, sym, ptol):
         out["gamma"] = [("Σg+", p), ("Σu+", p + c - 1), ("Πg", p - 1), ("Πu", p + c - 1)]
     else:
         out["gamma"] = [("Σ+", n - 1), ("Π", n - 2)]
+    out["gamma"] = [(k, c) for k, c in out["gamma"] if c > 0]   # e.g. no Πg in CO2, no Π in CO
     if unclear:
-        out["note"] = f"{unclear} 個の振動モードは σ，π を決められませんでした．"
+        out["note"] = tr(f"{unclear} 個の振動モードは σ，π を決められませんでした．",
+                         f"σ or π could not be determined for {unclear} {plural(unclear, 'normal mode', 'normal modes')}.")
 
 
 # ------------------------------------------------- public helpers (0.3)

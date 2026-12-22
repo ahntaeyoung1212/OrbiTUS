@@ -17,8 +17,12 @@ def test_index_token_and_static(server):
     assert "__ORBITUS_TOKEN__" not in html
     st, _ = server.get("/vendor/3Dmol-min.js", text=True)
     assert st == 200
-    assert 'src="img/brand.png"' in html
-    with urllib.request.urlopen(server.base + "/img/brand.png") as r:  # header mark and favicon
+    assert 'src="img/logo.svg"' in html
+    with urllib.request.urlopen(server.base + "/img/logo.svg") as r:
+        assert r.headers["Content-Type"] == "image/svg+xml"
+        assert b"<svg" in r.read()
+    assert 'href="img/brand.png"' in html
+    with urllib.request.urlopen(server.base + "/img/brand.png") as r:
         assert r.headers["Content-Type"] == "image/png"
         assert r.read(8) == b"\x89PNG\r\n\x1a\n"
     st, _ = server.get("/../../pyproject.toml", text=True)

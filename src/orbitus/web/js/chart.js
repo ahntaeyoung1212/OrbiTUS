@@ -26,6 +26,8 @@
 // into the series' x / y (or segments) arrays.  Non-finite values are skipped (a line breaks).
 // The pure helpers (scale, ticks, extent, paths, layout, buildChartSvg) are exported for tests.
 
+import { COMMA } from './strings.js';
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 export const COLORS = { axis: '#7E8A95', grid: '#EEF1F3', tick: '#3D4A55', label: '#66737F', ink: '#15202B', select: '#06A654', marker: '#04813F' };
 const fin = (v) => typeof v === 'number' && isFinite(v);
@@ -522,7 +524,7 @@ export class Chart {
       const s = this.series.find((q) => q.id === hit.seriesId);
       const p = pointValue(s, hit.index);
       const name = (s.labels && s.labels[hit.index]) || s.label || '';
-      html = `${name ? `<div class="tip-title">${escXml(name)}</div>` : ''}<div class="num">x = ${escXml(fmt(p.x))}，y = ${escXml(fmt(p.y))}</div>`;
+      html = `${name ? `<div class="tip-title">${escXml(name)}</div>` : ''}<div class="num">x = ${escXml(fmt(p.x))}${COMMA}y = ${escXml(fmt(p.y))}</div>`;
     } else html = `<div class="num">x = ${escXml(fmt(x))}</div>`;
     if (this.o.onHover) this.o.onHover(hit ? hit.seriesId : null, hit ? hit.index : null, x);
     this.tip.innerHTML = html;

@@ -20,6 +20,8 @@ import time
 
 import numpy as np
 
+from ..i18n import Text, plural, tr
+
 HARTREE_TO_EV = 27.211386245988
 
 MAX_CASSCF = 12          # active orbitals (about 1e6 determinants, ~30 s for (10,12))
@@ -87,62 +89,80 @@ def active_space(mo_occ, active, spin, casci=False, labels=None):
     ``mo_occ``: occupations of the restricted SCF (0, 1 or 2); ``active``:
     1-based MO indices; ``spin``: 2S of the CAS wavefunction; ``labels``
     (optional): {MO index: label} of all orbitals, to refuse a cut degenerate set.
-    Raises CasError with a Japanese message for every refusal.
+    Raises CasError with a message in the current language for every refusal.
     """
     occ = np.asarray(mo_occ, float)
     nmo = len(occ)
     try:
         idx = sorted({int(i) for i in active})
-    except (TypeError, ValueError):
-        raise CasError("bad_options", "活性空間の軌道番号は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise CasError("bad_options", tr("活性空間の軌道番号は整数で指定してください．",
+                                      "The orbital numbers of the active space must be integers."))
     if not idx:
-        raise CasError("cas_empty", "活性空間の軌道を 1 つ以上選んでください．")
+        raise CasError("cas_empty", tr("活性空間の軌道を 1 つ以上選んでください．", "Choose at least one orbital for the active space."))
     if idx[0] < 1 or idx[-1] > nmo:
-        raise CasError("bad_options", f"軌道番号は 1 から {nmo} の間で指定してください．")
+        raise CasError("bad_options", tr(f"軌道番号は 1 から {nmo} の間で指定してください．",
+                                      f"Give orbital numbers between 1 and {nmo}."))
     ncas = len(idx)
     limit = MAX_CASCI if casci else MAX_CASSCF
     if ncas > limit:
         what = "CASCI" if casci else "CASSCF"
         raise CasError("cas_too_large",
-                       f"活性空間の軌道が {ncas} 個あります．{what} で扱えるのは {limit} 個までです"
-                       "（行列式の数が急に増えて計算が終わらなくなるため）．軌道を減らしてください．")
+                       tr(f"活性空間の軌道が {ncas} 個あります．{what} で扱えるのは {limit} 個までです"
+                          "（行列式の数が急に増えて計算が終わらなくなるため）．軌道を減らしてください．",
+                          f"The active space has {ncas} orbitals. {what} can handle at most {limit} (the number of "
+                          "determinants grows so fast that the calculation would not finish). Remove some orbitals."))
     sel = np.zeros(nmo, bool)
     sel[np.asarray(idx) - 1] = True
     outside = occ[~sel]
     if np.any(np.abs(outside - 1.0) < 0.5):
         k = [i + 1 for i in np.where(~sel & (np.abs(occ - 1.0) < 0.5))[0]]
         raise CasError("cas_open_shell",
-                       f"不対電子の入った軌道（MO {', '.join(map(str, k))}）は活性空間に入れてください．"
-                       "活性空間の外の軌道は電子 2 個か 0 個でなければなりません．")
+                       tr(f"不対電子の入った軌道（MO {', '.join(map(str, k))}）は活性空間に入れてください．"
+                          "活性空間の外の軌道は電子 2 個か 0 個でなければなりません．",
+                          f"Orbitals with an unpaired electron (MO {', '.join(map(str, k))}) must be in the active space. "
+                          "Orbitals outside the active space must hold 2 or 0 electrons."))
     cut = split_sets(labels, idx)
     if cut:
         lab, miss = cut[0]
         raise CasError("cas_split_set",
-                       f"{lab} は縮退した組の軌道です．組の残り（MO {', '.join(map(str, miss))}）も選んでください"
-                       "（縮退した組は必ずまとめて活性空間に入れます）．")
+                       tr(f"{lab} は縮退した組の軌道です．組の残り（MO {', '.join(map(str, miss))}）も選んでください"
+                          "（縮退した組は必ずまとめて活性空間に入れます）．",
+                          f"{lab} belongs to a degenerate set. Choose the rest of the set (MO {', '.join(map(str, miss))}) "
+                          "too (a degenerate set always goes into the active space as a whole)."))
     nel_f = float(occ[sel].sum())
     nel = int(round(nel_f))
     if abs(nel - nel_f) > 1e-6:
-        raise CasError("bad_occupation", "軌道の占有数が整数ではないため，活性空間の電子数を決められません．")
+        raise CasError("bad_occupation", tr("軌道の占有数が整数ではないため，活性空間の電子数を決められません．",
+                                         "The number of active electrons cannot be determined, because the "
+                                         "occupation numbers of the orbitals are not integers."))
     if nel < 1:
-        raise CasError("cas_no_electrons", "活性空間に電子がありません．電子の入った軌道（HOMO 側）も選んでください．")
+        raise CasError("cas_no_electrons", tr("活性空間に電子がありません．電子の入った軌道（HOMO 側）も選んでください．",
+                                           "There are no electrons in the active space. Choose occupied orbitals "
+                                           "(on the HOMO side) too."))
     if nel >= 2 * ncas:
-        raise CasError("cas_no_holes", "活性空間に空きがありません．空の軌道（LUMO 側）も選んでください．")
+        raise CasError("cas_no_holes", tr("活性空間に空きがありません．空の軌道（LUMO 側）も選んでください．",
+                                       "The active space is completely filled. Choose virtual (empty) orbitals "
+                                       "(on the LUMO side) too."))
     try:
         spin = int(spin)
-    except (TypeError, ValueError):
-        raise CasError("bad_options", "スピン 2S は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise CasError("bad_options", tr("スピン 2S は整数で指定してください．", "Give spin 2S as an integer."))
     if spin < 0:
-        raise CasError("bad_spin", "スピン 2S は 0 以上にしてください．")
+        raise CasError("bad_spin", tr("スピン 2S は 0 以上にしてください．", "Spin 2S must be 0 or larger."))
     if (nel - spin) % 2:
         raise CasError("bad_spin",
-                       f"活性空間の電子 {nel} 個とスピン 2S = {spin} とは偶奇が合いません．"
-                       f"2S を{'奇数' if nel % 2 else '偶数'}にしてください．")
+                       tr(f"活性空間の電子 {nel} 個とスピン 2S = {spin} とは偶奇が合いません．"
+                          f"2S を{'奇数' if nel % 2 else '偶数'}にしてください．",
+                          f"The number of active electrons ({nel}) and spin 2S = {spin} must both be even or both be odd. "
+                          f"Choose an {'odd' if nel % 2 else 'even'} 2S."))
     na, nb = (nel + spin) // 2, (nel - spin) // 2
     if na > ncas:
         raise CasError("bad_spin",
-                       f"スピン 2S = {spin} では α 電子 {na} 個が活性空間の軌道 {ncas} 個に入りきりません．"
-                       "2S を小さくするか，軌道を増やしてください．")
+                       tr(f"スピン 2S = {spin} では α 電子 {na} 個が活性空間の軌道 {ncas} 個に入りきりません．"
+                          "2S を小さくするか，軌道を増やしてください．",
+                          f"With spin 2S = {spin}, {na} α electrons do not fit into {ncas} active "
+                          f"{plural(ncas, 'orbital', 'orbitals')}. Choose a smaller 2S or add orbitals."))
     ncore = int(round(float(occ[~sel].sum()))) // 2
     return {"ncas": ncas, "nelecas": [na, nb], "na": na, "nb": nb, "ncore": ncore,
             "n_det": n_determinants(ncas, na, nb), "active": idx, "spin": spin}
@@ -182,7 +202,7 @@ def reference_occupations(ncas: int, na: int, nb: int):
 
 
 def interpretation(natural, ncas, na, nb, averaged=0):
-    """One or two Japanese sentences that read the natural occupations of this result.
+    """One or two sentences that read the natural occupations of this result.
 
     ``averaged`` = number of states of a state-averaged CASSCF (0: one state)."""
     occ = [n["occupation"] for n in natural]
@@ -192,16 +212,20 @@ def interpretation(natural, ncas, na, nb, averaged=0):
         return ""
     if averaged:
         k = max(range(len(occ)), key=lambda i: dev[i])
-        return (f"これは {averaged} 状態の平均の密度の占有数です（いちばん 2，1，0 から離れたもので "
-                f"{natural[k]['label'] or 'NO'} の {occ[k]:.2f}）．励起状態も含むので，1 つの状態の多配置性を表す"
-                "値ではありません．各状態の電子配置は下の表を見てください．")
+        return tr(f"これは {averaged} 状態の平均の密度の占有数です（いちばん 2，1，0 から離れたもので "
+                  f"{natural[k]['label'] or 'NO'} の {occ[k]:.2f}）．励起状態も含むので，1 つの状態の多配置性を表す"
+                  "値ではありません．各状態の電子配置は下の表を見てください．",
+                  f"These are the occupation numbers of the density averaged over {averaged} states (the farthest from "
+                  f"2, 1 or 0 is {occ[k]:.2f} for {natural[k]['label'] or 'NO'}). The average includes excited states, so "
+                  "the numbers do not show the multiconfigurational character of a single state. See the table below for "
+                  "the configurations of each state.")
     worst = max(range(len(occ)), key=lambda k: dev[k])
 
     def lab(k):
         return natural[k]["label"] or f"NO {k + 1}"
 
     def listed(ks):
-        """'1b2u の 1.87，1e2u（2 つ）の 0.13': a degenerate set (same label, same value) once."""
+        """'1b2u の 1.87，1e2u（2 つ）の 0.13' / '1.87 for 1b2u, 0.13 for 1e2u (2 orbitals)': a degenerate set (same label, same value) once."""
         seen, parts = [], []
         for k in sorted(ks):
             key = (natural[k]["label"], round(occ[k], 2))
@@ -210,53 +234,81 @@ def interpretation(natural, ncas, na, nb, averaged=0):
             seen.append(key)
             n = sum(1 for j in range(len(occ)) if natural[j]["label"] and natural[j]["label"] == natural[k]["label"]
                     and abs(occ[j] - occ[k]) < 0.005)
-            parts.append(f"{lab(k)}{f'（{n} つ）' if n > 1 else ''} の {occ[k]:.2f}")
-        return "，".join(parts)
+            parts.append(tr(f"{lab(k)}{f'（{n} つ）' if n > 1 else ''} の {occ[k]:.2f}",
+                            f"{occ[k]:.2f} for {lab(k)}{f' ({n} orbitals)' if n > 1 else ''}"))
+        return tr("，", ", ").join(parts)
 
     if dev[worst] < 0.1:
-        return (f"占有数はどれも 2，1，0 のどれかに近く（いちばん離れたものでも {lab(worst)} の {occ[worst]:.2f}），"
-                "HF の 1 つの電子配置でほぼ表せる状態です（静的相関は小さい）．")
+        return tr(f"占有数はどれも 2，1，0 のどれかに近く（いちばん離れたものでも {lab(worst)} の {occ[worst]:.2f}），"
+                  "HF の 1 つの電子配置でほぼ表せる状態です（静的相関は小さい）．",
+                  f"Every occupation number is close to 2, 1 or 0 (the farthest is {occ[worst]:.2f} for {lab(worst)}), so "
+                  "the single HF configuration describes this state well (little static correlation).")
     if na == nb:
         near1 = [k for k, o in enumerate(occ) if abs(o - 1.0) < 0.3]
         if len(near1) >= 2:
             a, b = near1[0], near1[-1]
             if natural[a]["label"] and natural[a]["label"] == natural[b]["label"]:
-                return (f"縮退した {lab(a)} の 2 つの軌道に電子が 1 個ずつ入っています（占有数 {occ[a]:.2f}，{occ[b]:.2f}）．"
-                        "ビラジカル的な状態で，1 つの電子配置では表せません（縮退した軌道なので，占有数の分かれ方は"
-                        "計算した状態が縮退した状態のどの成分かによっても変わります）．")
-            return (f"占有数 {occ[a]:.2f}（{lab(a)}）と {occ[b]:.2f}（{lab(b)}）：2 つの軌道に電子が 1 個ずつ入った"
-                    "ビラジカルの状態です．1 つの電子配置では表せません（強い多配置性）．")
+                return tr(f"縮退した {lab(a)} の 2 つの軌道に電子が 1 個ずつ入っています（占有数 {occ[a]:.2f}，{occ[b]:.2f}）．"
+                          "ビラジカル的な状態で，1 つの電子配置では表せません（縮退した軌道なので，占有数の分かれ方は"
+                          "計算した状態が縮退した状態のどの成分かによっても変わります）．",
+                          f"The two orbitals of the degenerate {lab(a)} set hold one electron each (occupation numbers "
+                          f"{occ[a]:.2f} and {occ[b]:.2f}). The state is like a diradical, and a single configuration "
+                          "cannot describe it (because the orbitals are degenerate, the occupation numbers also depend on "
+                          "which component of a degenerate state was calculated).")
+            return tr(f"占有数 {occ[a]:.2f}（{lab(a)}）と {occ[b]:.2f}（{lab(b)}）：2 つの軌道に電子が 1 個ずつ入った"
+                      "ビラジカルの状態です．1 つの電子配置では表せません（強い多配置性）．",
+                      f"Occupation numbers {occ[a]:.2f} ({lab(a)}) and {occ[b]:.2f} ({lab(b)}): a diradical with one "
+                      "electron in each of two orbitals. A single configuration cannot describe this state (strong "
+                      "multiconfigurational character).")
     order = sorted(range(len(occ)), key=lambda k: -dev[k])[:2]
     pairs = listed(order)
     if dev[worst] < 0.5:
-        return (f"占有数が 2 や 0 から離れた軌道があります（{pairs}）．いくつかの電子配置が混ざった状態です"
-                "（2 や 0 から離れるほど多配置性が強い）．")
-    return (f"占有数が 2 や 0 から大きく離れています（{pairs}）．1 つの電子配置では表せない，"
-            "強い多配置性をもつ状態です．")
+        return tr(f"占有数が 2 や 0 から離れた軌道があります（{pairs}）．いくつかの電子配置が混ざった状態です"
+                  "（2 や 0 から離れるほど多配置性が強い）．",
+                  f"Some occupation numbers differ from 2 and 0 ({pairs}). Several configurations are mixed in this state "
+                  "(the farther from 2 and 0, the stronger the multiconfigurational character).")
+    return tr(f"占有数が 2 や 0 から大きく離れています（{pairs}）．1 つの電子配置では表せない，"
+              "強い多配置性をもつ状態です．",
+              f"Some occupation numbers are far from 2 and 0 ({pairs}). A single configuration cannot describe this state; "
+              "it has strong multiconfigurational character.")
 
 
 def diff_explanation(casci, nroots, spin, ref_kind, ref_spin, e_diff_ha, dispersion=False):
-    """Japanese sentence(s) that say what ΔE = E(CAS) − E(HF) compares, true for this run."""
+    """Sentence(s) that say what ΔE = E(CAS) − E(HF) compares, true for this run."""
     ref = "ROHF" if ref_kind == "rohf" else "RHF"
-    mult = {0: "一重項", 1: "二重項", 2: "三重項", 3: "四重項", 4: "五重項"}
+    mult = {0: Text("一重項", "singlet"), 1: Text("二重項", "doublet"), 2: Text("三重項", "triplet"),
+            3: Text("四重項", "quartet"), 4: Text("五重項", "quintet")}
     if spin != ref_spin:
-        txt = (f"参照の {ref} は 2S = {ref_spin}（{mult.get(ref_spin, f'2S={ref_spin}')}）の状態，CAS は 2S = {spin}"
-               f"（{mult.get(spin, f'2S={spin}')}）の状態です．この差はスピン状態の違うもののエネルギー差で，"
-               "静的相関による安定化だけを表す値ではありません．")
+        txt = tr(f"参照の {ref} は 2S = {ref_spin}（{mult.get(ref_spin, f'2S={ref_spin}')}）の状態，CAS は 2S = {spin}"
+                 f"（{mult.get(spin, f'2S={spin}')}）の状態です．この差はスピン状態の違うもののエネルギー差で，"
+                 "静的相関による安定化だけを表す値ではありません．",
+                 f"The reference {ref} is a 2S = {ref_spin} ({mult.get(ref_spin, f'2S={ref_spin}')}) state and the CAS is a "
+                 f"2S = {spin} ({mult.get(spin, f'2S={spin}')}) state. The difference is an energy difference between "
+                 "different spin states, not only the stabilization by static correlation.")
     elif e_diff_ha > 1e-8:
-        txt = "CAS のエネルギーが HF より高くなっています．活性空間や状態の選び方を確かめてください．"
+        txt = tr("CAS のエネルギーが HF より高くなっています．活性空間や状態の選び方を確かめてください．",
+                 "The CAS energy is higher than the HF energy. Check the choice of the active space and of the states.")
     elif nroots > 1 and not casci:
-        txt = (f"{nroots} 状態の平均で最適化した軌道を使った基底状態と，{ref} とのエネルギー差です．"
-               "軌道を基底状態だけで最適化した CASSCF より少し高くなります．活性空間の外の電子の相関（動的相関）は含みません．")
+        txt = tr(f"{nroots} 状態の平均で最適化した軌道を使った基底状態と，{ref} とのエネルギー差です．"
+                 "軌道を基底状態だけで最適化した CASSCF より少し高くなります．活性空間の中だけでは表せない電子相関（動的相関）は含みません．",
+                 f"it is the energy of the ground state, with orbitals optimized for the average of {nroots} states, minus the "
+                 f"{ref} energy. The ground state lies slightly higher than in a CASSCF whose orbitals are optimized for the "
+                 "ground state alone. Correlation beyond the active space (dynamic correlation) is not included.")
     elif casci:
-        txt = (f"① の {ref} の軌道のまま（軌道を最適化せずに），活性空間の中で電子配置を混ぜたことによる安定化です"
-               "（静的相関の一部）．活性空間の外の電子の相関（動的相関）は含みません．")
+        txt = tr(f"① の {ref} の軌道のまま（軌道を最適化せずに），活性空間の中で電子配置を混ぜたことによる安定化です"
+                 "（静的相関の一部）．活性空間の中だけでは表せない電子相関（動的相関）は含みません．",
+                 f"it is the stabilization from mixing configurations inside the active space with the {ref} orbitals of ① as "
+                 "they are, without optimizing them (a part of the static correlation). Correlation beyond the active space "
+                 "(dynamic correlation) is not included.")
     else:
-        txt = ("選んだ活性空間の中でいくつかの電子配置が混ざること（静的相関）による安定化です．活性空間の外の電子の相関"
-               "（動的相関）は含まないので，電子相関エネルギー全体ではありません．")
+        txt = tr("選んだ活性空間の中でいくつかの電子配置が混ざること（静的相関）による安定化です．活性空間の中だけでは表せない電子相関"
+                 "（動的相関）は含まないので，電子相関エネルギー全体ではありません．",
+                 "it is the stabilization from mixing several configurations inside the chosen active space (static "
+                 "correlation). Correlation beyond the active space (dynamic correlation) is not included, so it is not the "
+                 "whole electron correlation energy.")
     if dispersion:
-        txt += "どちらのエネルギーにも分散力補正は含めていません．"
-    return "この差について：" + txt
+        txt += tr("どちらのエネルギーにも分散力補正は含めていません．", " Neither energy includes the dispersion correction.")
+    return tr("この差について：", "About this difference: ") + txt
 
 
 def active_overlap(S, C_sel, C_act):
@@ -287,11 +339,12 @@ def irrep_part(label) -> str:
 
 def symmetry_problems(natural, tol=0.005):
     """Signs of a symmetry-broken active space: blank labels, degenerate sets that are not complete,
-    or whose members have different occupations. Returns a list of short Japanese phrases."""
+    or whose members have different occupations. Returns a list of short phrases."""
     out = []
     blank = [n["index"] for n in natural if not n.get("label")]
     if blank:
-        out.append(f"ラベルを決められない自然軌道（MO {', '.join(map(str, blank))}）があります")
+        out.append(tr(f"ラベルを決められない自然軌道（MO {', '.join(map(str, blank))}）があります",
+                      f"natural orbitals without a symmetry label: MO {', '.join(map(str, blank))}"))
     sets = {}
     for n in natural:
         if n.get("label") and degenerate_dim(n["label"]) > 1:
@@ -299,9 +352,11 @@ def symmetry_problems(natural, tol=0.005):
     for lab, occs in sets.items():
         d = degenerate_dim(lab)
         if len(occs) % d:
-            out.append(f"縮退した {lab} の組が欠けています（{len(occs)} 個）")
+            out.append(tr(f"縮退した {lab} の組が欠けています（{len(occs)} 個）",
+                          f"the degenerate {lab} set is incomplete ({len(occs)} {plural(len(occs), 'orbital', 'orbitals')})"))
         elif max(occs) - min(occs) > tol:
-            out.append(f"縮退した {lab} の占有数がそろっていません（{', '.join(f'{o:.3f}' for o in occs)}）")
+            out.append(tr(f"縮退した {lab} の占有数がそろっていません（{', '.join(f'{o:.3f}' for o in occs)}）",
+                          f"unequal occupation numbers in the degenerate {lab} set ({', '.join(f'{o:.3f}' for o in occs)})"))
     return out
 
 
@@ -381,17 +436,23 @@ def pi_selection(mol, sym, symbols, coords, mo_coeff, mo_occ, mo_energy_ev, homo
     from . import symmetry
     from pyscf.data.elements import charge as z_of
     if any(z_of(s) > 18 for s in symbols):
-        return None, "第 4 周期以降の元素を含むので，π 軌道を自動では選びません．"
+        return None, tr("第 4 周期以降の元素を含むので，π 軌道を自動では選びません．",
+                        "The π orbitals are not chosen automatically for molecules with elements of period 4 or higher.")
     n = molecular_plane(coords)
     if n is None:
-        return None, "平面分子ではないので，π 軌道を自動では選べません．"
+        return None, tr("平面分子ではないので，π 軌道を自動では選べません．",
+                        "The π orbitals cannot be chosen automatically, because the molecule is not planar.")
     if sym.get("kind") != "table":
-        return None, "点群が分子面の鏡映を含まないので，π 軌道を自動では選べません．"
+        return None, tr("点群が分子面の鏡映を含まないので，π 軌道を自動では選べません．",
+                        "The π orbitals cannot be chosen automatically, because the point group does not contain the "
+                        "reflection in the molecular plane.")
     R = np.eye(3) - 2.0 * np.outer(n, n)
     ops = [np.asarray(o, float) for o in sym["ops"]]
     k = next((i for i, o in enumerate(ops) if np.allclose(o, R, atol=1e-6)), None)
     if k is None:
-        return None, "点群が分子面の鏡映を含まないので，π 軌道を自動では選べません．"
+        return None, tr("点群が分子面の鏡映を含まないので，π 軌道を自動では選べません．",
+                        "The π orbitals cannot be chosen automatically, because the point group does not contain the "
+                        "reflection in the molecular plane.")
     S, G = symmetry.ao_representations(mol, sym)
     C = np.asarray(mo_coeff)
     parity = np.einsum("pi,pq,qi->i", C, S @ G[k], C)
@@ -402,9 +463,9 @@ def pi_selection(mol, sym, symbols, coords, mo_coeff, mo_occ, mo_energy_ev, homo
     occ_pi = [i for i in range(len(occ)) if is_pi[i] and occ[i] > 0.5 and e[i] >= homo_ev - 60.0]
     virt_pi = [i for i in range(len(occ)) if is_pi[i] and occ[i] <= 0.5]
     if not occ_pi:
-        return None, "電子の入った π 軌道がありません．"
+        return None, tr("電子の入った π 軌道がありません．", "There is no occupied π orbital.")
     if len(occ_pi) >= n_pi:
-        return None, "π 軌道の数を決められません．"
+        return None, tr("π 軌道の数を決められません．", "The number of π orbitals cannot be determined.")
     chosen = occ_pi + sorted(virt_pi, key=lambda i: e[i])[:n_pi - len(occ_pi)]
     return sorted(i + 1 for i in chosen), ""
 
@@ -465,7 +526,7 @@ def run(payload, emit=_noop):
     ncas, (na, nb) = space["ncas"], space["nelecas"]
     method = "CASCI" if casci else "CASSCF"
     mol = calc.build_mol(symbols, coords, settings)
-    emit("stage", text="① の軌道から HF の状態を組み立てています…")
+    emit("stage", text=tr("① の軌道から HF の状態を組み立てています…", "Building the HF state from the orbitals of ①…"))
     mf = rebuild_mf(mol, kind, payload["mo_coeff"], payload["mo_energy"], payload["mo_occ"])
     e_ref = payload.get("e_hf_ha")
     notes = []
@@ -474,7 +535,8 @@ def run(payload, emit=_noop):
         emit("log", text=f"rebuilt {kind} energy {mf.e_tot:.10f} Ha, stored {e_ref:.10f} Ha, |diff| = {d:.2e}")
         if d > ENERGY_CHECK_HA and not payload.get("energy_offset_expected"):
             raise CasError("orbital_mismatch",
-                           "保存されている ① の軌道からエネルギーを再現できませんでした．もう一度 ① を計算してください．",
+                           tr("保存されている ① の軌道からエネルギーを再現できませんでした．もう一度 ① を計算してください．",
+                              "The energy could not be reproduced from the stored orbitals of ①. Run ① again."),
                            f"|E(rebuilt) - E(stored)| = {d:.3e} Ha")
     cls = mcscf.CASCI if casci else mcscf.CASSCF
     mc = cls(mf, ncas, (na, nb))
@@ -498,7 +560,7 @@ def run(payload, emit=_noop):
     if nroots > 1 and n_det > nroots:
         # does the last requested state belong to a degenerate level that the run would cut?
         # (CASCI with a few more roots on the SCF orbitals; cheap next to the CASSCF)
-        emit("stage", text="縮退した状態を確かめています…")
+        emit("stage", text=tr("縮退した状態を確かめています…", "Checking for degenerate states…"))
         pre = mcscf.CASCI(mf, ncas, (na, nb))
         pre.verbose = 0
         pre.fix_spin_(shift=1.0, ss=S * (S + 1))
@@ -507,12 +569,19 @@ def run(payload, emit=_noop):
         cut = degenerate_cut(np.atleast_1d(pre.e_tot), nroots)
         if cut:
             m, n_ok = cut
-            what = "状態平均では縮退した組の一部だけを平均するので，自然軌道の占有数やラベルの対称性が崩れます．" if not casci \
-                else "表にはその準位の一部の成分だけが入っています．"
-            hint = f"状態の数を {n_ok} にしてください．" if n_ok <= MAX_ROOTS else \
-                f"状態の数を {max(1, n_ok - m)} にして，縮退した準位を含めないようにしてください．"
-            warnings.append(f"{nroots} 番目の状態は，{m} 重に縮退した準位の一部です．{what}{hint}")
-    emit("stage", text=f"{label} を計算中…（行列式 {n_det:,} 個{'，' + str(nroots) + ' 状態の平均' if nroots > 1 and not casci else ''}）")
+            what = tr("状態平均では縮退した組の一部だけを平均するので，自然軌道の占有数やラベルの対称性が崩れます．",
+                      "The average then covers only a part of the degenerate set, which breaks the symmetry of the occupation "
+                      "numbers and labels of the natural orbitals. ") if not casci \
+                else tr("表にはその準位の一部の成分だけが入っています．", "The table shows only some components of that level. ")
+            hint = tr(f"状態の数を {n_ok} にしてください．", f"Set the number of states to {n_ok}.") if n_ok <= MAX_ROOTS else \
+                tr(f"状態の数を {max(1, n_ok - m)} にして，縮退した準位を含めないようにしてください．",
+                   f"Set the number of states to {max(1, n_ok - m)} to leave the degenerate level out.")
+            warnings.append(tr(f"{nroots} 番目の状態は，{m} 重に縮退した準位の一部です．{what}{hint}",
+                               f"State {nroots} is part of a {m}-fold degenerate level. {what}{hint}"))
+    emit("stage", text=tr(
+        f"{label} を計算中…（行列式 {n_det:,} 個{'，' + str(nroots) + ' 状態の平均' if nroots > 1 and not casci else ''}）",
+        f"Calculating {label}… ({n_det:,} {plural(n_det, 'determinant', 'determinants')}"
+        f"{', average of ' + str(nroots) + ' states' if nroots > 1 and not casci else ''})"))
     macro = {"n": 0, "emitted": 0, "last": None}
 
     def cb(envs):
@@ -530,7 +599,7 @@ def run(payload, emit=_noop):
         macro["last"] = e
         macro["emitted"] += 1
         emit("cas_iter", cycle=macro["emitted"], e_tot_ha=e)
-        emit("progress", fraction=min(0.95, macro["n"] / 30.0), text=f"マクロ反復 {macro['n']} 回目")
+        emit("progress", fraction=min(0.95, macro["n"] / 30.0), text=tr(f"マクロ反復 {macro['n']} 回目", f"Macro iteration {macro['n']}"))
 
     if not casci:
         mc.callback = cb
@@ -538,7 +607,7 @@ def run(payload, emit=_noop):
     converged = bool(getattr(mc, "converged", True)) if not casci else True
     emit("log", text=f"{label}: E = {np.atleast_1d(mc.e_tot)[0]:.10f} Ha, macro iterations {macro['n']}, "
                      f"converged = {converged}")
-    emit("stage", text="自然軌道と電子配置を調べています…")
+    emit("stage", text=tr("自然軌道と電子配置を調べています…", "Analyzing the natural orbitals and configurations…"))
     ci_list = mc.ci if isinstance(mc.ci, (list, tuple)) else [mc.ci]
     if casci and nroots > 1:
         e_states = [float(x) for x in np.atleast_1d(mc.e_tot)]
@@ -569,7 +638,8 @@ def run(payload, emit=_noop):
             swap = {"min_overlap": float(sv[0]), "left": left, "entered": entered}
 
             def names(ix):
-                return "，".join(f"{all_labels.get(i) or 'MO'}（MO {i}）" for i in ix)
+                return tr("，", ", ").join(tr(f"{all_labels.get(i) or 'MO'}（MO {i}）", f"{all_labels.get(i) or 'MO'} (MO {i})")
+                                           for i in ix)
             irr_l = sorted(irrep_part(all_labels.get(i)) for i in left)
             irr_e = sorted(irrep_part(all_labels.get(i)) for i in entered)
             same_sym = irr_l == irr_e and all(irr_l)
@@ -579,24 +649,42 @@ def run(payload, emit=_noop):
                 # same symmetry (the occupations still read as before): information, not a warning
                 if left:
                     empty = all(float(mf.mo_occ[i - 1]) < 0.5 for i in left)
-                    notes.append(f"軌道の最適化で活性空間の軌道の形が変わりました（{names(left)}は，同じ対称性の "
-                                 f"{names(entered)}に近い形の軌道に変わりました）．"
-                                 + ("空の軌道ではよくあることです．" if empty else "")
-                                 + "自然軌道のラベルは最適化後の軌道のものです．")
+                    notes.append(tr(f"軌道の最適化で活性空間の軌道の形が変わりました（{names(left)}は，同じ対称性の "
+                                    f"{names(entered)}に近い形の軌道に変わりました）．",
+                                    f"The orbital optimization changed the shape of the active orbitals ({names(left)} changed "
+                                    f"into a shape close to {names(entered)}, of the same symmetry). ")
+                                 + (tr("空の軌道ではよくあることです．", "This is common for virtual orbitals. ") if empty else "")
+                                 + tr("自然軌道のラベルは最適化後の軌道のものです．",
+                                      "The labels of the natural orbitals are those of the optimized orbitals."))
                 else:
-                    notes.append(f"軌道の最適化で活性空間の軌道の形がかなり変わりました（選んだ軌道との重なりの最小値 "
-                                 f"{sv[0]:.2f}）．自然軌道のラベルは最適化後の軌道のものです．")
+                    notes.append(tr(f"軌道の最適化で活性空間の軌道の形がかなり変わりました（選んだ軌道との重なりの最小値 "
+                                    f"{sv[0]:.2f}）．自然軌道のラベルは最適化後の軌道のものです．",
+                                    "The orbital optimization changed the shape of the active orbitals considerably (smallest "
+                                    f"overlap with the chosen orbitals: {sv[0]:.2f}). The labels of the natural orbitals are "
+                                    "those of the optimized orbitals."))
             elif left or entered:
-                what = (f"{names(left)}が抜け，{names(entered)}が入りました" if left and entered else
-                        f"{names(left)}が抜けました" if left else f"{names(entered)}が入りました")
-                warnings.append(f"軌道の最適化の途中で活性空間の軌道が入れ替わりました（{what}）．下の自然軌道は，選んだ軌道とは同じではありません．縮退した組（殻）を丸ごと選ぶ，"
-                            "HOMO 側と LUMO 側の軌道の数をそろえる，平面分子なら「π 軌道」で選ぶ，"
-                            "または「軌道は最適化しない（CASCI）」で計算する，を試してください．")
+                what = (tr(f"{names(left)}が抜け，{names(entered)}が入りました", f"out: {names(left)}; in: {names(entered)}")
+                        if left and entered else
+                        tr(f"{names(left)}が抜けました", f"out: {names(left)}") if left else
+                        tr(f"{names(entered)}が入りました", f"in: {names(entered)}"))
+                warnings.append(tr(
+                    f"軌道の最適化の途中で活性空間の軌道が入れ替わりました（{what}）．下の自然軌道は，選んだ軌道とは同じではありません．縮退した組（殻）を丸ごと選ぶ，"
+                    "HOMO 側と LUMO 側の軌道の数をそろえる，平面分子なら「π 軌道」で選ぶ，"
+                    "または「軌道は最適化しない（CASCI）」で計算する，を試してください．",
+                    f"Orbitals of the active space were exchanged during the orbital optimization ({what}). The natural orbitals "
+                    "below are not the same as the orbitals you chose. Try one of these: choose complete degenerate sets "
+                    "(shells); choose equal numbers of orbitals on the HOMO side and the LUMO side; for a planar molecule, use "
+                    '"π orbitals"; or calculate with "Do not optimize the orbitals (CASCI)".'))
     sym_prob = symmetry_problems(natural) if (sym.get("kind") not in (None, "", "c1")) else []
     if sym_prob and not cut:
-        warnings.append("自然軌道の対称性がそろっていません（" + "；".join(sym_prob) + "）．計算が対称性の崩れた解に"
-                        "収束したか，計算した状態そのものが縮退していて（Π 状態など）その 1 つの成分を表しています．"
-                        + ("" if casci else "縮退した組を丸ごと選んだ釣り合いのとれた活性空間か，CASCI を試してください．"))
+        warnings.append(tr("自然軌道の対称性がそろっていません（", "The natural orbitals do not have the full symmetry of the molecule (")
+                        + tr("；", "; ").join(sym_prob)
+                        + tr("）．計算が対称性の崩れた解に"
+                             "収束したか，計算した状態そのものが縮退していて（Π 状態など）その 1 つの成分を表しています．",
+                             "). Either the calculation converged to a solution with broken symmetry, or the calculated state is "
+                             "itself degenerate (such as a Π state) and this is one of its components.")
+                        + ("" if casci else tr("縮退した組を丸ごと選んだ釣り合いのとれた活性空間か，CASCI を試してください．",
+                                               " Try a balanced active space made of complete degenerate sets, or CASCI.")))
     states = []
     for s, (e, civec) in enumerate(zip(e_states, ci_list)):
         ss, _ = fci.spin_op.spin_square0(civec, ncas, (na, nb))
@@ -607,16 +695,21 @@ def run(payload, emit=_noop):
     e_cas = e_states[0]
     ss0 = states[0]["s2"]
     if not converged:
-        notes.append(f"{method} の反復が収束しませんでした．結果は参考値です．")
+        notes.append(tr(f"{method} の反復が収束しませんでした．結果は参考値です．",
+                        f"The {method} iterations did not converge. Use the results only as a rough guide."))
     if nroots > 1 and not casci:
-        notes.append(f"{nroots} 状態の平均で軌道を最適化しました（state-averaged CASSCF）．自然軌道は平均の密度のものです．")
+        notes.append(tr(f"{nroots} 状態の平均で軌道を最適化しました（state-averaged CASSCF）．自然軌道は平均の密度のものです．",
+                        f"The orbitals were optimized for the average of {nroots} states (state-averaged CASSCF). The natural "
+                        "orbitals are those of the averaged density."))
     if abs(ss0 - S * (S + 1)) > 0.01:
-        notes.append(f"⟨S²⟩ = {ss0:.3f} が目標の {S * (S + 1):.2f} からずれています．")
+        notes.append(tr(f"⟨S²⟩ = {ss0:.3f} が目標の {S * (S + 1):.2f} からずれています．",
+                        f"⟨S²⟩ = {ss0:.3f} deviates from the expected {S * (S + 1):.2f}."))
     active_scf = [{"mo_index": i, "label": all_labels.get(int(i), "")} for i in space["active"]]
     ref_spin = int(settings.get("spin", 0) or 0)
     interp = interpretation(natural, ncas, na, nb, averaged=nroots if (nroots > 1 and not casci) else 0)
     if swap and not swap["same_symmetry"]:
-        interp += "（ただし活性空間の軌道が入れ替わっているので，選んだ軌道についての読み方ではありません．）"
+        interp += tr("（ただし活性空間の軌道が入れ替わっているので，選んだ軌道についての読み方ではありません．）",
+                     " (However, orbitals of the active space were exchanged, so this does not describe the orbitals you chose.)")
     res = {
         "casci": casci, "method": method, "ncas": ncas, "nelecas": [na, nb], "spin": int(na - nb),
         "nroots": nroots, "n_det": n_det, "converged": converged, "macro_iterations": macro["n"],

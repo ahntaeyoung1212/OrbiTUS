@@ -160,7 +160,7 @@ def test_group_without_table_s8_crown():
     s = ["S"] * 8
     W, pg, sym = symmetry.analyze(s, X, 0.1, True)
     assert pg["schoenflies"] == "D4d" and pg["kind"] == "no_table"
-    assert pg["note"].endswith("．")
+    assert str(pg["note"]).endswith("．")       # a Text (both languages)
     # principal axis along z
     assert np.allclose(W[:, 2] ** 2, h ** 2, atol=1e-6)
     res, _, _, _ = calc.single_point(s, W, settings(), sym)

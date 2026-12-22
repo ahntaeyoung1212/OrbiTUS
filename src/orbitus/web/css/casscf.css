@@ -68,3 +68,8 @@ table.cas-conf td.cas-tok-e { color: var(--virt); }
 .cas-crowd-e { color: var(--ink-2); font-size: 12px; white-space: nowrap; }
 .cas-warn p { margin: 0 0 4px; }
 .cas-warn p:last-child { margin-bottom: 0; }
+
+/* English: longer texts in the 390 px panel */
+html[lang="en"] .cas-big { display: inline-block; font-size: 15px; }
+html[lang="en"] table.cas-states th, html[lang="en"] table.cas-states td { padding-left: 4px; padding-right: 4px; }
+html[lang="en"] table.cas-states th, html[lang="en"] table.cas-states td.l { white-space: normal; }

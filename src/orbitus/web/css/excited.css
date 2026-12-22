@@ -31,3 +31,6 @@
 .env-note { margin-top: 3px; line-height: 1.45; }
 .env-gas { color: var(--warn); }
 .env-chip { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); border: 1px solid #F3D19A; white-space: nowrap; }
+/* English: the hint has its own line, so that both buttons stay together; the two wide text columns of the table wrap */
+html[lang="en"] .exc-hint { flex-basis: 100%; }
+html[lang="en"] .exc-table th:nth-child(6), html[lang="en"] .exc-table td:nth-child(6) { white-space: normal; min-width: 76px; }

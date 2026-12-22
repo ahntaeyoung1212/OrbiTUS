@@ -1,6 +1,6 @@
 // 「サンプル分子 ▾」: the grouped, searchable picker of the bundled examples (meta.examples,
 // meta.example_groups). Opened from the header button and from the start screen.
-import { S, t } from './strings.js';
+import { S, t, L, LANG } from './strings.js';
 import { h, safeHtml } from './format.js';
 import { state } from './store.js';
 
@@ -32,7 +32,7 @@ export function normalizeQuery(s) {
   let x = String(s || '');
   if (x.normalize) x = x.normalize('NFKC');
   x = x.toLowerCase();
-  return x.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+  return x.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60)); // i18n-ok: search in Japanese names
 }
 
 function plainFormula(ex) {
@@ -44,7 +44,8 @@ export function filterExamples(examples, query) {
   const terms = normalizeQuery(query).split(/\s+/).filter(Boolean);
   if (!terms.length) return examples.slice();
   return examples.filter((ex) => {
-    const hay = normalizeQuery([ex.label, plainFormula(ex), ex.name_en, ex.id].join(' '));
+    const spin = String(ex.label).replace(/2S = /, L('スピン ', 'spin ')); // the labels say 2S = 1; "spin 1" finds them too
+    const hay = normalizeQuery([ex.label, spin, plainFormula(ex), ex.name_en, ex.id].join(' '));
     return terms.every((w) => hay.indexOf(w) >= 0);
   });
 }
@@ -76,7 +77,7 @@ function build() {
     const mine = [];
     for (const ex of items) {
       const btn = h('button', { type: 'button', class: 'sp-item', 'data-id': ex.id,
-        title: ex.name_en ? `${ex.label} / ${ex.name_en}` : ex.label },
+        title: ex.name_en && !(LANG === 'en' && ex.name_en === ex.label) ? `${ex.label} / ${ex.name_en}` : ex.label },
         h('span', { class: 'sp-formula', html: safeHtml(ex.formula_html || ex.id) }),
         h('span', { class: 'sp-label', text: ex.label }));
       btn.addEventListener('click', () => pick(ex.id));

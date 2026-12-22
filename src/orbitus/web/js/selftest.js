@@ -3,7 +3,7 @@
 // records one step per check and posts a report to /api/selftest/report.
 // Each step gets `harness` (below) as its argument: helpers that act like a student.
 import { api } from './api.js';
-import { S, t } from './strings.js';
+import { S, t, LANG } from './strings.js';
 import { h } from './format.js';
 import { state, marks, flushNow } from './store.js';
 import { ctx } from './actions.js';
@@ -12,7 +12,7 @@ import { allSelfTests, problems } from './registry.js';
 const STEP_TIMEOUT = 60000;
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Wait, then run the store's pending flush: elements held from before are up to date afterwards. */
-const sleep = (ms) => delay(ms).then(flushNow);
+const sleep = (ms) => delay(ms).then(() => { flushNow(); scanLanguage(); });
 
 async function waitFor(cond, timeout, what) {
   const t0 = Date.now();
@@ -20,7 +20,10 @@ async function waitFor(cond, timeout, what) {
     let v = null;
     flushNow(); // conditions may read elements held from before (see $ / $$ below)
     try { v = cond(); } catch (e) { v = null; }
-    if (v) return v;
+    if (v) {
+      scanLanguage();
+      return v;
+    }
     if (Date.now() - t0 > (timeout || 30000)) throw new Error(`timeout: ${what || 'condition'}`);
     await delay(100);
   }
@@ -46,6 +49,98 @@ const $$ = (sel, root) => {
   flushNow();
   return Array.prototype.slice.call((root || document).querySelectorAll(sel));
 };
+
+// ---------- language ----------
+// Steps find texts by string key, so that they run in every language of the page:
+//   T.str(key, vars)               the text itself (strings.js t(); an unknown key throws)
+//   T.textIs(el, key, vars)        does the element contain that text?  A placeholder missing in vars
+//                                  matches anything; tags in the string (<sub>) are ignored
+//   T.byText(sel, key, vars, root) the first element of `sel` that contains it, or undefined
+//   T.waitText(sel, key, vars, ms) waits for such an element
+function str(key, vars) {
+  check(S[key] !== undefined, `no string with the key "${key}"`);
+  return vars ? t(key, vars) : S[key];
+}
+
+const squeeze = (s) => String(s).replace(/\s+/g, ' ').trim();
+
+export function textPattern(key, vars) {
+  const s = squeeze(str(key, vars).replace(/<\/?\w+[^>]*>/g, ''));
+  const quote = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(s.split(/\{\w+(?:\|[^{}]*)?\}/).map(quote).join('.*?'));
+}
+
+const textIs = (el, key, vars) => !!el && textPattern(key, vars).test(squeeze(el.textContent));
+
+function byText(sel, key, vars, root) {
+  const re = textPattern(key, vars);
+  return $$(sel, root).find((e) => re.test(squeeze(e.textContent)));
+}
+
+const waitText = (sel, key, vars, ms) => waitFor(() => byText(sel, key, vars), ms || 5000, `text "${key}" in ${sel}`);
+
+// English page: Japanese text that a student could see fails the step.  Looked at after every step and
+// after every sleep / waitFor inside it (dialogs, toasts): text and SVG text, tooltips, placeholders,
+// field values and options of visible elements, the diagram in an iframe, and new lines of the log.
+// Japanese on purpose: elements inside [data-ja-ok], and the strings given to T.allowJapanese(text).
+const JAPANESE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+const allowed = new Set();
+let found = new Map(); // snippet -> where
+let logSeen = 0;
+
+function allowJapanese(text) {
+  if (JAPANESE.test(text || '')) allowed.add(String(text));
+}
+
+/** The first stretch of Japanese in a text (allowed strings removed), with a little context; or ''. */
+function japaneseIn(text) {
+  let s = String(text || '');
+  for (const a of allowed) s = s.split(a).join('');
+  const i = s.search(JAPANESE);
+  return i < 0 ? '' : squeeze(s.slice(Math.max(0, i - 15), i + 45));
+}
+
+function shown(el) {
+  if (!el || !el.getClientRects().length || el.closest('[data-ja-ok]')) return false;
+  const st = getComputedStyle(el);
+  return st.visibility !== 'hidden' && st.display !== 'none';
+}
+
+function scanLanguage() {
+  if (LANG === 'ja') return;
+  const note = (text, where) => {
+    const s = japaneseIn(text);
+    if (s && !found.has(s)) found.set(s, where);
+  };
+  const place = (el) => {
+    const box = el.closest('#right .tab-page, .modal, #left, #header, #center, #toasts');
+    if (!box) return 'page';
+    return box.classList.contains('tab-page') ? `tab ${box.id.slice(5)}` : box.classList.contains('modal') ? 'dialog' : box.id;
+  };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!JAPANESE.test(n.data)) continue;
+    const el = n.parentElement;
+    // the options of a closed list have no box of their own
+    if (/^(SCRIPT|STYLE)$/.test(el.tagName) || !shown(el.closest('select') || el)) continue;
+    note(n.data, place(el));
+  }
+  for (const el of document.querySelectorAll('[title], [placeholder], [aria-label], [alt], input, textarea, iframe')) {
+    const texts = ['title', 'placeholder', 'aria-label', 'alt'].map((a) => el.getAttribute(a));
+    if (el.tagName === 'IFRAME' && el.srcdoc) texts.push(new DOMParser().parseFromString(el.srcdoc, 'text/html').body.textContent);
+    else if (/^(INPUT|TEXTAREA)$/.test(el.tagName)) texts.push(el.value);
+    if (texts.some((x) => x && JAPANESE.test(x)) && shown(el)) texts.forEach((x) => note(x, place(el)));
+  }
+  for (; logSeen < state.log.length; logSeen++) note(state.log[logSeen].text, 'tab log');
+}
+
+/** What was found since the last call: [{text, where}]. */
+function takeJapanese() {
+  scanLanguage();
+  const out = Array.from(found, ([text, where]) => ({ text, where }));
+  found = new Map();
+  return out;
+}
 
 // ---------- banner ----------
 let banner = null;
@@ -222,7 +317,7 @@ const pct = (x) => `${(x * 100).toFixed(2)} %`;
 // ---------- the run ----------
 export async function runSelfTest() {
   const report = {
-    ok: false, user_agent: navigator.userAgent, steps: [], errors: window.__orbitusSelfTestErrors || [], images: {},
+    ok: false, language: LANG, user_agent: navigator.userAgent, steps: [], errors: window.__orbitusSelfTestErrors || [], images: {},
   };
   // registration problems happen while the modules load, before main.js collects errors
   for (const p of problems) if (report.errors.indexOf(p) < 0) report.errors.push(p);
@@ -250,6 +345,13 @@ export async function runSelfTest() {
       detail = e && e.message ? e.message : String(e);
     }
     const s = { name, ok, detail, seconds: Math.round((Date.now() - t0) / 100) / 10 };
+    const japanese = takeJapanese();
+    if (japanese.length) {
+      s.run_ok = ok; // what the step itself said
+      s.ok = ok = false;
+      s.japanese = japanese;
+      s.detail = detail = `${detail} | Japanese text in the ${LANG} page: ${japanese.map((x) => `[${x.where}] ${x.text}`).join(' ; ')}`.slice(0, 4000);
+    }
     report.steps.push(s);
     console.log(`[selftest] ${ok ? 'OK  ' : 'FAIL'} ${name} (${s.seconds} s) ${detail}`);
   }
@@ -258,7 +360,13 @@ export async function runSelfTest() {
     $, $$, flushNow, sleep, waitFor, check, report, now, markList, pct, T0perf, STEP_TIMEOUT,
     actionButton, tabButton, runAction, openPicker, loadExampleViaMenu, loadExampleViaSearch, waitSettled,
     setTheory, setHfSto3g, grab, loadImage, pixels, colourStats, imageDiff,
+    LANG, str, textIs, byText, waitText, allowJapanese, japaneseIn,
   };
+  // folder names of this computer may be Japanese (the user's name, the folder of the test)
+  try {
+    const st = await api.settings();
+    for (const p of [st.workspace, st.default, st.settings_file]) String(p || '').split(/[\\/]/).forEach(allowJapanese);
+  } catch (e) { report.errors.push(`GET /api/settings: ${e.message}`); }
   for (const spec of allSelfTests()) {
     await step(spec.name, () => spec.run(harness), spec.timeout);
   }

@@ -21,3 +21,17 @@
 .cr-table-wrap { overflow-x: auto; max-width: 100%; }
 .cr-bridge-tab { font-size: 12px; white-space: nowrap; }
 .cr-bridge-tab th, .cr-bridge-tab td { padding: 2px 5px; }
+
+/* SCF card: long headings on the left wrap, so that the values keep their room */
+.cr-scf .kv { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); }
+.cr-scf .kv .k { word-break: normal; }
+
+/* English only: longer headings with controls beside them go on two lines */
+html[lang="en"] .crystal-head { flex-wrap: wrap; gap: 4px 8px; }
+html[lang="en"] .crystal-switches { gap: 4px; }
+html[lang="en"] .crystal-switches .seg button, html[lang="en"] .crystal-switches .btn { padding: 0 5px; }
+html[lang="en"] .crystal-bar { flex-wrap: wrap; gap: 4px; }
+html[lang="en"] .crystal-bar .seg button, html[lang="en"] .crystal-bar .btn { padding: 0 5px; }
+html[lang="en"] .cr-sums .kv { grid-template-columns: minmax(0, 58%) minmax(0, 1fr); }
+html[lang="en"] .cr-bond-table th, html[lang="en"] .cr-bridge-tab th { white-space: normal; }
+html[lang="en"] .cr-bridge-tab th, html[lang="en"] .cr-bridge-tab td { padding: 2px 3px; }

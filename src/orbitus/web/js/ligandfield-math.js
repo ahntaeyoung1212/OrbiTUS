@@ -1,5 +1,6 @@
-// Pure helpers of the 「配位子場」 tab (stage SL): no DOM, no imports (checked under node by
+// Pure helpers of the 「配位子場」 tab (stage SL): no DOM (checked under node by
 // tests/ligandfield_check.mjs).
+import { L } from './strings.js';
 
 /** d-block elements (groups 3–12 of periods 4–6). */
 export const D_BLOCK = {
@@ -177,33 +178,35 @@ export function fullWindow(res, shifted) {
   return [lo - pad, hi + pad];
 }
 
-/** Check the dialog's numbers: {ok, problems: [Japanese text]}. */
+/** Check the dialog's numbers: {ok, problems: [text]}. */
 export function checkFragments(symbols, frags, molCharge) {
   const problems = [];
   const n = symbols.length;
   const seen = new Set();
   frags.forEach((f, k) => {
     const tag = 'AB'[k];
-    if (!f.atoms.length) problems.push(`フラグメント ${tag} に原子がありません．`);
+    if (!f.atoms.length) problems.push(L(`フラグメント ${tag} に原子がありません．`, `Fragment ${tag} has no atoms.`));
     for (const a of f.atoms) {
-      if (seen.has(a)) problems.push(`原子 ${symbols[a]}${a + 1} が A と B の両方に入っています．`);
+      if (seen.has(a)) problems.push(L(`原子 ${symbols[a]}${a + 1} が A と B の両方に入っています．`, `Atom ${symbols[a]}${a + 1} is in both A and B.`));
       seen.add(a);
     }
     if (!Number.isInteger(f.charge) || !Number.isInteger(f.spin)) {
-      problems.push(`フラグメント ${tag} の電荷とスピンは整数にしてください．`);
+      problems.push(L(`フラグメント ${tag} の電荷とスピンは整数にしてください．`, `The charge and the spin of fragment ${tag} must be integers.`));
       return;
     }
     const ne = electronCount(symbols, f.atoms, f.charge);
-    if (f.atoms.length && ne <= 0) problems.push(`フラグメント ${tag} は電子が ${ne} 個になります．電荷を見直してください．`);
+    if (f.atoms.length && ne <= 0) problems.push(L(`フラグメント ${tag} は電子が ${ne} 個になります．電荷を見直してください．`, `Fragment ${tag} would have ${ne} electrons. Check its charge.`));
     else if (f.atoms.length && (f.spin < 0 || (ne - f.spin) % 2 !== 0 || f.spin > ne)) {
-      problems.push(`フラグメント ${tag} の電子は ${ne} 個です．スピン 2S は${ne % 2 ? '奇数（1, 3, …）' : '偶数（0, 2, …）'}にしてください．`);
+      problems.push(L(`フラグメント ${tag} の電子は ${ne} 個です．スピン 2S は${ne % 2 ? '奇数（1, 3, …）' : '偶数（0, 2, …）'}にしてください．`,
+        `Fragment ${tag} has ${ne} ${ne === 1 ? 'electron' : 'electrons'}. Its spin 2S must be ${ne % 2 ? 'odd (1, 3, …)' : 'even (0, 2, …)'}.`));
     }
   });
-  if (seen.size !== n) problems.push('どちらのフラグメントにも入っていない原子があります．');
+  if (seen.size !== n) problems.push(L('どちらのフラグメントにも入っていない原子があります．', 'Some atoms are in neither fragment.'));
   const sum = frags.reduce((s, f) => s + (f.charge | 0), 0);
   if (sum !== (molCharge | 0)) {
     const sg = (q) => (q > 0 ? `+${q}` : q < 0 ? `−${-q}` : '0');
-    problems.push(`電荷の合計（${sg(sum)}）が分子の電荷（${sg(molCharge | 0)}）と合いません．`);
+    problems.push(L(`電荷の合計（${sg(sum)}）が分子の電荷（${sg(molCharge | 0)}）と合いません．`,
+      `The sum of the charges (${sg(sum)}) does not match the charge of the molecule (${sg(molCharge | 0)}).`));
   }
   return { ok: problems.length === 0, problems, sum };
 }

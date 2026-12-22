@@ -17,7 +17,7 @@ registerSelfTest({
     check(ctx.viewer.crystal && ctx.viewer.crystal.edges.length === 12, 'no cell edges in the viewer');
     check(ctx.viewer.atoms.length === 2, `primitive cell shows ${ctx.viewer.atoms.length} atoms`);
     const act = $('#left button[data-action="crystal_scf"]');
-    check(act && !act.hidden, 'action ① 結晶の SCF 計算 missing');
+    check(act && !act.hidden, 'action crystal_scf missing');
     check($('#left button[data-theory="hf"]').closest('.field').hidden, 'molecular theory buttons still shown for a crystal');
     const conv = $('#viewer-toolbar .crystal-bar button[data-cell="conventional"]');
     check(conv, 'cell switch missing in the viewer toolbar');
@@ -110,7 +110,7 @@ registerSelfTest({
     const { $, $$, check, runAction, waitFor } = T;
     check(state.results.cscf && state.structure && state.structure.chain, 'no H chain SCF (step crystal_scf_hchain failed?)');
     const act = $('#left button[data-action="crystal_bridge"]');
-    check(act && !act.hidden, 'action 「分子から結晶へ」 missing for the hydrogen chain');
+    check(act && !act.hidden, 'action crystal_bridge missing for the hydrogen chain');
     const j = await runAction('crystal_bridge');
     const r = state.results.cbridge;
     check(r && r.rings.length === 3, `bridge: ${r ? r.rings.length : 0} rings`);

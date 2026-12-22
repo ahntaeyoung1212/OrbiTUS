@@ -18,6 +18,7 @@ import re
 import numpy as np
 
 from . import xyzio
+from ..i18n import Text, plural, tr
 
 SYMPREC = 1e-3
 VACUUM_MIN = 7.0        # Å: an empty slab at least this thick along a lattice direction = vacuum
@@ -31,9 +32,10 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 _NONMETALS = {"H", "He", "B", "C", "N", "O", "F", "Ne", "Si", "P", "S", "Cl", "Ar", "Ge", "As", "Se", "Br",
               "Kr", "Sb", "Te", "I", "Xe", "At", "Rn"}
 
-CRYSTAL_SYSTEMS = [(2, "triclinic", "三斜晶系"), (15, "monoclinic", "単斜晶系"), (74, "orthorhombic", "直方晶系"),
-                   (142, "tetragonal", "正方晶系"), (167, "trigonal", "三方晶系"), (194, "hexagonal", "六方晶系"),
-                   (230, "cubic", "立方晶系")]
+CRYSTAL_SYSTEMS = [(2, "triclinic", Text("三斜晶系", "triclinic")), (15, "monoclinic", Text("単斜晶系", "monoclinic")),
+                   (74, "orthorhombic", Text("直方晶系", "orthorhombic")), (142, "tetragonal", Text("正方晶系", "tetragonal")),
+                   (167, "trigonal", Text("三方晶系", "trigonal")), (194, "hexagonal", Text("六方晶系", "hexagonal")),
+                   (230, "cubic", Text("立方晶系", "cubic"))]
 
 
 class CrystalError(Exception):
@@ -45,27 +47,40 @@ class CrystalError(Exception):
 
 
 # ------------------------------------------------------------------ samples
-# id, Japanese label, English name, file, recommended note. Lattice constants: the
+# id, label (both languages), English name, file, recommended note. Lattice constants: the
 # scout's list of values it is sure about (pbc_report.md section 1); sources in the report.
 SAMPLES = [
-    {"id": "crystal-C", "label": "ダイヤモンド", "name_en": "Diamond", "file": "C_diamond.cif"},
-    {"id": "crystal-Si", "label": "ケイ素 (ダイヤモンド構造)", "name_en": "Silicon", "file": "Si.cif"},
-    {"id": "crystal-Ge", "label": "ゲルマニウム", "name_en": "Germanium", "file": "Ge.cif"},
-    {"id": "crystal-GaAs", "label": "ヒ化ガリウム (閃亜鉛鉱型)", "name_en": "Gallium arsenide", "file": "GaAs.cif"},
-    {"id": "crystal-ZnS", "label": "硫化亜鉛 (閃亜鉛鉱型)", "name_en": "Zinc sulfide (zincblende)", "file": "ZnS.cif"},
-    {"id": "crystal-NaCl", "label": "塩化ナトリウム (岩塩型)", "name_en": "Sodium chloride (rock salt)", "file": "NaCl.cif"},
-    {"id": "crystal-LiF", "label": "フッ化リチウム (岩塩型)", "name_en": "Lithium fluoride", "file": "LiF.cif"},
-    {"id": "crystal-MgO", "label": "酸化マグネシウム (岩塩型)", "name_en": "Magnesium oxide", "file": "MgO.cif"},
-    {"id": "crystal-Al", "label": "アルミニウム (金属，fcc)", "name_en": "Aluminium", "file": "Al.cif"},
-    {"id": "crystal-graphene", "label": "グラフェン (2 次元)", "name_en": "Graphene", "file": "graphene.vasp"},
-    {"id": "crystal-Hchain", "label": "水素原子の鎖 (等間隔 1.0 Å，モデル)", "name_en": "Hydrogen chain (equidistant)",
+    {"id": "crystal-C", "label": Text("ダイヤモンド", "Diamond"),
+     "name_en": "Diamond", "file": "C_diamond.cif"},
+    {"id": "crystal-Si", "label": Text("ケイ素 (ダイヤモンド構造)", "Silicon (diamond structure)"),
+     "name_en": "Silicon", "file": "Si.cif"},
+    {"id": "crystal-Ge", "label": Text("ゲルマニウム", "Germanium"),
+     "name_en": "Germanium", "file": "Ge.cif"},
+    {"id": "crystal-GaAs", "label": Text("ヒ化ガリウム (閃亜鉛鉱型)", "Gallium arsenide (zinc blende)"),
+     "name_en": "Gallium arsenide", "file": "GaAs.cif"},
+    {"id": "crystal-ZnS", "label": Text("硫化亜鉛 (閃亜鉛鉱型)", "Zinc sulfide (zinc blende)"),
+     "name_en": "Zinc sulfide (zincblende)", "file": "ZnS.cif"},
+    {"id": "crystal-NaCl", "label": Text("塩化ナトリウム (岩塩型)", "Sodium chloride (rock salt)"),
+     "name_en": "Sodium chloride (rock salt)", "file": "NaCl.cif"},
+    {"id": "crystal-LiF", "label": Text("フッ化リチウム (岩塩型)", "Lithium fluoride (rock salt)"),
+     "name_en": "Lithium fluoride", "file": "LiF.cif"},
+    {"id": "crystal-MgO", "label": Text("酸化マグネシウム (岩塩型)", "Magnesium oxide (rock salt)"),
+     "name_en": "Magnesium oxide", "file": "MgO.cif"},
+    {"id": "crystal-Al", "label": Text("アルミニウム (金属，fcc)", "Aluminum (metal, fcc)"),
+     "name_en": "Aluminium", "file": "Al.cif"},
+    {"id": "crystal-graphene", "label": Text("グラフェン (2 次元)", "Graphene (2D)"),
+     "name_en": "Graphene", "file": "graphene.vasp"},
+    {"id": "crystal-Hchain", "label": Text("水素原子の鎖 (等間隔 1.0 Å，モデル)", "Equally spaced hydrogen chain (1.0 Å, model)"),
+     "name_en": "Hydrogen chain (equidistant)",
      "file": "H_chain.vasp"},
-    {"id": "crystal-Hchain2", "label": "水素原子の鎖 (二量化 0.9/1.1 Å，モデル)", "name_en": "Hydrogen chain (dimerised)",
+    {"id": "crystal-Hchain2", "label": Text("水素原子の鎖 (二量化 0.9/1.1 Å，モデル)", "Dimerized hydrogen chain (0.9/1.1 Å, model)"),
+     "name_en": "Hydrogen chain (dimerised)",
      "file": "H_chain_dimerised.vasp"},
 ]
 
 
-SAMPLE_FORMULAS = {"crystal-graphene": "C2", "crystal-Hchain": "H", "crystal-Hchain2": "H2"}
+# formulas that the file name does not give; each is the reduced formula of the header (formula_of)
+SAMPLE_FORMULAS = {"crystal-graphene": "C", "crystal-Hchain": "H", "crystal-Hchain2": "H2"}
 
 
 def sample_list():
@@ -110,11 +125,13 @@ def parse(text: str, filename: str = "", fmt: str | None = None):
     Disordered / partially occupied structures are refused (CrystalError)."""
     import warnings
     if not isinstance(text, str) or not text.strip():
-        raise CrystalError("bad_file", "ファイルが空です．")
+        raise CrystalError("bad_file", tr("ファイルが空です．", "The file is empty."))
     low = os.path.basename(filename or "").lower()
     if low.endswith((".xyz", ".sdf", ".mol")):
-        raise CrystalError("bad_file", "これは分子のファイル（.xyz / .sdf / .mol）です．結晶には単位胞が必要です．"
-                                       "結晶は CIF か POSCAR / CONTCAR で読み込んでください．")
+        raise CrystalError("bad_file", tr("これは分子のファイル（.xyz / .sdf / .mol）です．結晶には単位胞が必要です．"
+                                          "結晶は CIF か POSCAR / CONTCAR で読み込んでください．",
+                                          "This is a file of a molecule (.xyz / .sdf / .mol). A crystal needs a unit cell. "
+                                          "Load crystals from a CIF or POSCAR / CONTCAR file."))
     if fmt is None:
         fmt = "cif" if (low.endswith(".cif") or "_cell_length_a" in text) else "poscar"
     try:
@@ -135,11 +152,15 @@ def parse(text: str, filename: str = "", fmt: str | None = None):
         raise
     except Exception as exc:  # noqa: BLE001
         kind = "CIF" if fmt == "cif" else "POSCAR"
-        raise CrystalError("bad_file", f"{kind} ファイルとして読めませんでした．ファイルの中身を確かめてください．",
+        raise CrystalError("bad_file", tr(f"{kind} ファイルとして読めませんでした．ファイルの中身を確かめてください．",
+                              f"The file could not be read as a {kind} file. Check the contents of the file."),
                            f"{type(exc).__name__}: {exc}")
     if not st.is_ordered:
-        raise CrystalError("disordered", "この構造は原子の席が部分的に占有されている（不規則な）構造です．"
-                                         "このアプリでは，すべての席が 1 種類の原子で占められた構造だけを扱えます．")
+        raise CrystalError("disordered", tr("この構造は原子の席が部分的に占有されている（不規則な）構造です．"
+                                            "このアプリでは，すべての席が 1 種類の原子で占められた構造だけを扱えます．",
+                                            "Some atomic sites of this structure are only partially occupied (a disordered "
+                                            "structure). This app can treat only structures in which every site is fully "
+                                            "occupied by one kind of atom."))
     symbols = []
     for site in st:
         sp = site.specie
@@ -150,16 +171,17 @@ def parse(text: str, filename: str = "", fmt: str | None = None):
             raise CrystalError("bad_element", missing_message([el]))
         symbols.append(el)
     if not symbols:
-        raise CrystalError("bad_file", "原子がありません．")
+        raise CrystalError("bad_file", tr("原子がありません．", "There are no atoms."))
     return _checked(np.array(st.lattice.matrix, float), symbols, np.array(st.frac_coords, float))
 
 
 def _checked(lat, symbols, frac):
     if not symbols:
-        raise CrystalError("bad_file", "原子がありません．")
+        raise CrystalError("bad_file", tr("原子がありません．", "There are no atoms."))
     lat = np.asarray(lat, float)
     if abs(np.linalg.det(lat)) < 1e-6:
-        raise CrystalError("bad_file", "格子ベクトルが平行で，単位胞の体積が 0 です．")
+        raise CrystalError("bad_file", tr("格子ベクトルが平行か，3 本が同じ平面の上にあるため，単位胞の体積が 0 です．",
+                                          "The lattice vectors are parallel or lie in one plane, so the volume of the unit cell is 0."))
     return lat, list(symbols), np.asarray(frac, float) % 1.0
 
 
@@ -170,7 +192,7 @@ def _poscar_element(tok):
         el = "H"
     if el not in xyzio.Z_OF:
         raise CrystalError("bad_element", missing_message([el]) if el.isalpha() and len(el) <= 2
-                           else f"POSCAR の元素名「{tok}」を読めません．")
+                           else tr(f"POSCAR の元素名「{tok}」を読めません．", f"The element name '{tok}' in the POSCAR file cannot be read."))
     return el
 
 
@@ -195,15 +217,21 @@ def read_poscar(text):
     lat = lat * fac[None, :] if len(sc) == 3 else lat * fac[0]
     toks = _strip_comment(lines[5]).split()
     if not toks or _isnum(toks[0]):
-        raise CrystalError("bad_file", "POSCAR の 6 行目に元素名がありません（VASP 4 形式）．"
-                                       "6 行目に元素名（例: Si）を入れた VASP 5 形式にしてください．")
+        raise CrystalError("bad_file", tr("POSCAR の 6 行目に元素名がありません（VASP 4 形式）．"
+                                          "6 行目に元素名（例: Si）を入れた VASP 5 形式にしてください．",
+                                          "Line 6 of the POSCAR file has no element names (VASP 4 format). "
+                                          "Use the VASP 5 format, with the element names (e.g. Si) on line 6."))
     species = [_poscar_element(t) for t in toks]
     ctoks = _strip_comment(lines[6]).split()
     if not ctoks or not all(x.isdigit() for x in ctoks):
-        raise CrystalError("bad_file", "POSCAR の 7 行目（原子の数）が読めません．")
+        raise CrystalError("bad_file", tr("POSCAR の 7 行目（原子の数）が読めません．",
+                                          "Line 7 of the POSCAR file (the numbers of atoms) cannot be read."))
     if len(ctoks) != len(species):
-        raise CrystalError("bad_file", f"POSCAR の元素名が {len(species)} 個（{' '.join(species)}），原子の数が "
-                                       f"{len(ctoks)} 個（{' '.join(ctoks)}）で，数が合いません．6 行目と 7 行目を確かめてください．")
+        raise CrystalError("bad_file", tr(f"POSCAR の元素名が {len(species)} 個（{' '.join(species)}），原子の数が "
+                                          f"{len(ctoks)} 個（{' '.join(ctoks)}）で，数が合いません．6 行目と 7 行目を確かめてください．",
+                                          f"The POSCAR file has {len(species)} element {plural(len(species), 'name', 'names')} "
+                                          f"({' '.join(species)}) but {len(ctoks)} {plural(len(ctoks), 'atom count', 'atom counts')} "
+                                          f"({' '.join(ctoks)}). Check lines 6 and 7."))
     counts = [int(x) for x in ctoks]
     i = 7
     if lines[i].strip()[:1] in ("s", "S"):
@@ -262,10 +290,11 @@ def _dataset_get(ds, key):
 
 
 def crystal_system(number):
-    for top, en, ja in CRYSTAL_SYSTEMS:
+    """(English name = code, ``Text`` for the page)."""
+    for top, en, text in CRYSTAL_SYSTEMS:
         if number <= top:
-            return en, ja
-    return "unknown", "不明"
+            return en, text
+    return "unknown", Text("不明", "unknown")
 
 
 def cell_parameters(lattice):
@@ -361,23 +390,29 @@ def element_support(el):
 
 
 def missing_message(elements, family=None):
-    """Japanese refusal naming each element and what PySCF has for it."""
+    """Refusal naming each element and what PySCF has for it."""
     parts = []
     for el in elements:
         sup = element_support(el)
         if not sup["basis"] and not sup["pseudo"]:
-            parts.append(f"{el}（GTH 基底も GTH 擬ポテンシャルもありません）")
+            parts.append(tr(f"{el}（GTH 基底も GTH 擬ポテンシャルもありません）",
+                            f"{el} (neither a GTH basis set nor a GTH pseudopotential)"))
         elif not sup["basis"]:
-            parts.append(f"{el}（擬ポテンシャル {', '.join(sup['pseudo'])} はありますが，GTH 基底がありません）")
+            parts.append(tr(f"{el}（擬ポテンシャル {', '.join(sup['pseudo'])} はありますが，GTH 基底がありません）",
+                            f"{el} (has the pseudopotential {', '.join(sup['pseudo'])}, but no GTH basis set)"))
         elif not sup["pseudo"]:
-            parts.append(f"{el}（基底 {', '.join(sup['basis'])} はありますが，GTH 擬ポテンシャルがありません）")
+            parts.append(tr(f"{el}（基底 {', '.join(sup['basis'])} はありますが，GTH 擬ポテンシャルがありません）",
+                            f"{el} (has the basis set {', '.join(sup['basis'])}, but no GTH pseudopotential)"))
         else:
-            parts.append(f"{el}（使える基底: {', '.join(sup['basis'])}；擬ポテンシャル: {', '.join(sup['pseudo'])}）")
-    head = (f"基底「{family}」と GTH 擬ポテンシャルがそろわない元素があります: " if family
-            else "結晶の計算に使う GTH 基底と擬ポテンシャル（PySCF の表）がない元素があります: ")
-    tail = ("．基底（結晶）をほかのものに変えてください．" if family
-            else "．この元素を含む結晶は計算できません．")
-    return head + "，".join(parts) + tail
+            parts.append(tr(f"{el}（使える基底: {', '.join(sup['basis'])}；擬ポテンシャル: {', '.join(sup['pseudo'])}）",
+                            f"{el} (available basis sets: {', '.join(sup['basis'])}; pseudopotentials: {', '.join(sup['pseudo'])})"))
+    head = (tr(f"基底「{family}」と GTH 擬ポテンシャルがそろわない元素があります: ",
+               f"The basis set {family} and a GTH pseudopotential are not both available for: ") if family
+            else tr("結晶の計算に使う GTH 基底と擬ポテンシャル（PySCF の表）がない元素があります: ",
+                    "PySCF has no GTH basis set and pseudopotential, which crystal calculations need, for: "))
+    tail = (tr("．基底（結晶）をほかのものに変えてください．", ". Choose another basis set (crystal).") if family
+            else tr("．この元素を含む結晶は計算できません．", ". Crystals that contain such an element cannot be calculated."))
+    return head + tr("，", ", ").join(parts) + tail
 
 
 def basis_plan(symbols, family="gth-szv", xc="lda"):
@@ -422,7 +457,9 @@ def larger_basis(basis):
 # large-core basis in PySCF 2.15 (Ca, Sr, Ba: q10 only; Na, Be: only UZH sets made for other
 # potentials), so they keep the default.
 LARGE_CORE = {"Mg": {"basis": "DZVP-MOLOPT-SR-GTH-q2", "pseudo": {"lda": "gth-pade-q2", "pbe": "gth-pbe-q2"},
-                     "q": 2, "text": "Mg は 3s 電子 2 個だけを価電子にする擬ポテンシャル（GTH-q2，2s2p は内殻）"}}
+                     "q": 2, "text": Text("Mg は 3s 電子 2 個だけを価電子にする擬ポテンシャル（GTH-q2，2s2p は内殻）",
+                                       "a pseudopotential that treats only the two 3s electrons of Mg as valence electrons "
+                                       "(GTH-q2, with 2s2p in the core)")}}
 
 
 def _with_upgrades(plan, els, xc="lda"):
@@ -580,20 +617,29 @@ def check_cell(symbols, info):
     n = len(symbols)
     warnings = []
     if n > MAX_ATOMS:
-        raise CrystalError("too_large", f"基本単位胞に原子が {n} 個あります．結晶の計算で扱えるのは {MAX_ATOMS} 個までです．"
-                                        "もっと小さな単位胞の結晶を選んでください．")
+        raise CrystalError("too_large", tr(f"基本単位胞に原子が {n} 個あります．結晶の計算で扱えるのは {MAX_ATOMS} 個までです．"
+                                           "もっと小さな単位胞の結晶を選んでください．",
+                                           f"The primitive cell has {n} atoms. Crystal calculations can treat at most "
+                                           f"{MAX_ATOMS} atoms. Choose a crystal with a smaller unit cell."))
     if n > MAX_ATOMS_WARN:
-        warnings.append(f"基本単位胞に原子が {n} 個あります．{MAX_ATOMS_WARN} 個を超えると計算に時間がかかり，"
-                        "メモリーも多く使います（数 GB）．k 点を少なくして試してください．")
+        # Text, not tr: the structure outlives a change of the language
+        warnings.append(Text(f"基本単位胞に原子が {n} 個あります．{MAX_ATOMS_WARN} 個を超えると計算に時間がかかり，"
+                             "メモリーも多く使います（数 GB）．k 点を少なくして試してください．",
+                             f"The primitive cell has {n} atoms. With more than {MAX_ATOMS_WARN} atoms, calculations take a "
+                             "long time and use much memory (several GB). Try with fewer k points."))
     missing = [el for el in sorted(set(symbols)) if basis_plan([el], "gth-szv") is None]
     if missing:
         raise CrystalError("bad_element", missing_message(missing))
     for i, (gap, per) in enumerate(zip(info["vacuum"], info["periodic"])):
         if not per and gap < VACUUM_RECOMMENDED:
-            warnings.append(f"格子ベクトル {'abc'[i]} の方向の真空層が {gap:.1f} Å です．"
-                            f"隣の層（鎖）との相互作用を避けるには {VACUUM_RECOMMENDED:.0f} Å 以上が必要です．")
+            warnings.append(Text(f"格子ベクトル {'abc'[i]} の方向の真空層が {gap:.1f} Å です．"
+                                 f"隣の層（鎖）との相互作用を避けるには {VACUUM_RECOMMENDED:.0f} Å 以上が必要です．",
+                                 f"The vacuum along the lattice vector {'abc'[i]} is {gap:.1f} Å thick. At least "
+                                 f"{VACUUM_RECOMMENDED:.0f} Å is needed to avoid interactions with the neighboring layers (chains)."))
     if info["dimensionality"] == 0:
-        raise CrystalError("no_periodic", "どの方向にも周期がありません（すべての方向が真空です）．分子として読み込んでください．")
+        raise CrystalError("no_periodic", tr("どの方向にも周期がありません（すべての方向が真空です）．分子として読み込んでください．",
+                                             "The structure is not periodic in any direction (there is vacuum in all directions). "
+                                             "Load it as a molecule."))
     return warnings
 
 
@@ -601,7 +647,11 @@ def formula_of(symbols):
     """Reduced formula in Hill-like order with a conventional cation-first order for binaries."""
     from pymatgen.core import Composition
     comp = Composition("".join(symbols))
-    return comp.reduced_formula
+    formula, factor = comp.get_reduced_formula_and_factor()
+    if factor < 1:   # pymatgen writes H as H2 (O2, Li2O2, ...): not for a cell with fewer atoms than that
+        return "".join(f"{el}{n if n > 1 else ''}" for el, n in
+                       ((el.symbol, round(comp[el])) for el in sorted(comp, key=lambda el: el.X)))
+    return formula
 
 
 def write_cif(path, lattice, symbols, frac, title="OrbiTUS"):

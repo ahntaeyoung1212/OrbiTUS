@@ -29,6 +29,8 @@ import math
 
 import numpy as np
 
+from ..i18n import plural, tr
+
 # CODATA 2014 (= pyscf.data.nist in PySCF 2.15)
 KB = 1.38064852e-23                 # J/K
 PLANCK = 6.62607004e-34             # J s
@@ -122,9 +124,11 @@ def compute(inp, temperature=298.15, pressure_atm=1.0):
     T = float(temperature)
     P_atm = float(pressure_atm)
     if not (math.isfinite(T) and T_MIN <= T <= T_MAX):
-        raise ThermoError("bad_options", f"温度は {T_MIN:g} K から {T_MAX:g} K の間で指定してください．")
+        raise ThermoError("bad_options", tr(f"温度は {T_MIN:g} K から {T_MAX:g} K の間で指定してください．",
+                                            f"The temperature must be between {T_MIN:g} K and {T_MAX:g} K."))
     if not (math.isfinite(P_atm) and P_MIN <= P_atm <= P_MAX):
-        raise ThermoError("bad_options", "圧力は 0.000001 atm から 10000 atm の間で指定してください．")
+        raise ThermoError("bad_options", tr("圧力は 0.000001 atm から 10000 atm の間で指定してください．",
+                                            "The pressure must be between 0.000001 atm and 10000 atm."))
     P = P_atm * ATM_PA
     m = np.asarray(inp["masses"], float)
     e_el = float(inp["e_tot_ha"])
@@ -135,7 +139,9 @@ def compute(inp, temperature=298.15, pressure_atm=1.0):
     sigma = symmetry_number(pg)
     warnings = []
     if sigma is None:
-        warnings.append(f"点群（{pg or '?'}）から回転対称数 σ を決められないので，σ = 1 として計算しました．")
+        warnings.append(tr(
+            f"点群（{pg or '?'}）から回転対称数 σ を決められないので，σ = 1 として計算しました．",
+            f"The rotational symmetry number σ cannot be determined from the point group ({pg or '?'}), so σ = 1 was used."))
         sigma_used = 1
     else:
         sigma_used = sigma
@@ -155,14 +161,17 @@ def compute(inp, temperature=298.15, pressure_atm=1.0):
         B = [v for v in hz if v is not None]
         B = min(B) if B else None
         if B is None:
-            raise ThermoError("bad_geometry", "回転定数を求められませんでした．")
+            raise ThermoError("bad_geometry", tr("回転定数を求められませんでした．",
+                                                 "The rotational constants could not be determined."))
         q_rot = KB * T / (sigma_used * PLANCK * B)
         u_rot = R_EH * T
         s_rot = R_EH * (1 + math.log(q_rot))
         cv_rot = R_EH
     else:
         if any(v is None for v in hz):
-            raise ThermoError("bad_geometry", "回転定数を求められませんでした（直線分子として扱われていません）．")
+            raise ThermoError("bad_geometry", tr(
+                "回転定数を求められませんでした（直線分子として扱われていません）．",
+                "The rotational constants could not be determined (the molecule was not treated as linear)."))
         q_rot = (KB * T / PLANCK) ** 1.5 * math.sqrt(math.pi) / (sigma_used * math.sqrt(hz[0] * hz[1] * hz[2]))
         u_rot = 1.5 * R_EH * T
         s_rot = R_EH * (1.5 + math.log(q_rot))
@@ -183,11 +192,18 @@ def compute(inp, temperature=298.15, pressure_atm=1.0):
     else:
         u_vib = s_vib = cv_vib = 0.0
     if n_imag:
-        warnings.append(f"虚数振動数が {n_imag} 個あります．この構造はエネルギー極小ではないので，"
-                        "虚数振動数を除いて計算しました（参考値）．")
+        warnings.append(tr(
+            f"虚数振動数が {n_imag} 個あります．この構造はエネルギー極小ではないので，"
+            "虚数振動数を除いて計算しました（参考値）．",
+            f"There {plural(n_imag, 'is', 'are')} {n_imag} imaginary {plural(n_imag, 'frequency', 'frequencies')}. "
+            "This structure is not an energy minimum, so the imaginary frequencies were left out of the calculation "
+            "(the values are only a rough guide)."))
     n_low = int(np.sum((real > 0) & (real < 50.0)))
     if n_low:
-        warnings.append(f"50 cm⁻¹ より低い振動数が {n_low} 個あります．調和振動子近似ではその振動のエントロピーが大きく出すぎることがあります．")
+        warnings.append(tr(
+            f"50 cm⁻¹ より低い振動数が {n_low} 個あります．調和振動子近似ではその振動のエントロピーが大きく出すぎることがあります．",
+            f"There {plural(n_low, 'is', 'are')} {n_low} {plural(n_low, 'frequency', 'frequencies')} below 50 cm⁻¹. The harmonic "
+            f"oscillator approximation can overestimate the entropy of {plural(n_low, 'this vibration', 'these vibrations')}."))
 
     # electronic
     s_el = R_EH * math.log(mult)
@@ -232,11 +248,15 @@ def curve(inp, pressure_atm=1.0, t_min=50.0, t_max=1000.0, n=96):
     try:
         t_min, t_max, n = float(t_min), float(t_max), int(n)
     except (TypeError, ValueError):
-        raise ThermoError("bad_options", "温度範囲と点の数は数値で指定してください．")
+        raise ThermoError("bad_options", tr("温度範囲と点の数は数値で指定してください．",
+                                            "The temperature range and the number of points must be numbers."))
     if not (T_MIN <= t_min < t_max <= T_MAX):
-        raise ThermoError("bad_options", f"温度範囲は {T_MIN:g} K ≦ 最小 < 最大 ≦ {T_MAX:g} K にしてください．")
+        raise ThermoError("bad_options", tr(
+            f"温度範囲は {T_MIN:g} K ≦ 最小 < 最大 ≦ {T_MAX:g} K にしてください．",
+            f"The temperature range must satisfy {T_MIN:g} K ≤ minimum < maximum ≤ {T_MAX:g} K."))
     if not 2 <= n <= 1000:
-        raise ThermoError("bad_options", "点の数は 2 から 1000 の間にしてください．")
+        raise ThermoError("bad_options", tr("点の数は 2 から 1000 の間にしてください．",
+                                            "The number of points must be between 2 and 1000."))
     Ts = np.linspace(t_min, t_max, n)
     out = {"pressure_atm": float(pressure_atm), "temperature_k": [], "h_minus_h0_kjmol": [],
            "minus_ts_kjmol": [], "g_minus_e0_kjmol": []}

@@ -29,6 +29,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from ...i18n import plural, tr
+
 K1 = 16.0          # steepness of the counting function
 K3 = 4.0           # width of the Gaussian weights
 CN_CUTOFF = 40.0   # Bohr
@@ -84,8 +86,10 @@ def param_key(method) -> str | None:
 def params_for(method) -> dict:
     key = param_key(method)
     if key is None:
-        raise D3Error("no_d3_params", f"汎関数「{method}」には D3(BJ) のパラメータがありません．"
-                      "分散力補正を「なし」にするか，別の汎関数を選んでください．")
+        raise D3Error("no_d3_params", tr(f"汎関数「{method}」には D3(BJ) のパラメータがありません．"
+                                         "分散力補正を「なし」にするか，別の汎関数を選んでください．",
+                                         f"There are no D3(BJ) parameters for the functional '{method}'. "
+                                         "Set the dispersion correction to \"None\", or choose another functional."))
     p = PARAMS[key]
     return {"s6": p["s6"], "s8": p["s8"], "a1": p["a1"], "a2": p["a2"]}
 
@@ -118,8 +122,10 @@ def check_numbers(numbers):
     numbers = np.asarray(numbers, int)
     bad = sorted({int(z) for z in numbers if z < 1 or z > MAX_Z})
     if bad:
-        raise D3Error("d3_element", f"原子番号 {', '.join(map(str, bad))} の元素には D3(BJ) の参照データがありません．"
-                      "分散力補正を「なし」にしてください．")
+        raise D3Error("d3_element", tr(f"原子番号 {', '.join(map(str, bad))} の元素には D3(BJ) の参照データがありません．"
+                                       "分散力補正を「なし」にしてください．",
+                                       f"There are no D3(BJ) reference data for the {plural(len(bad), 'element', 'elements')} with "
+                                       f"atomic number {', '.join(map(str, bad))}. Set the dispersion correction to \"None\"."))
     return numbers
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 
 from ..errors import ApiError
+from ..i18n import tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 
@@ -29,10 +30,10 @@ def _f(v, what):
     import math
     try:
         x = float(v)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", f"{what}は数値で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr(f"{what}は数値で指定してください．", f"{what} must be a number."))
     if not math.isfinite(x):
-        raise ApiError(400, "bad_options", f"{what}は数値で指定してください．")
+        raise ApiError(400, "bad_options", tr(f"{what}は数値で指定してください．", f"{what} must be a number."))
     return x
 
 
@@ -42,10 +43,10 @@ def _int_opt(opts, key, default, lo, hi, what):
         n = int(v)
         if isinstance(v, float) and v != n:
             raise ValueError
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", f"{what}は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr(f"{what}は整数で指定してください．", f"{what} must be an integer."))
     if not lo <= n <= hi:
-        raise ApiError(400, "bad_options", f"{what}は {lo} から {hi} の間にしてください．")
+        raise ApiError(400, "bad_options", tr(f"{what}は {lo} から {hi} の間にしてください．", f"{what} must be between {lo} and {hi}."))
     return n
 
 
@@ -53,10 +54,14 @@ def _mean_field_only(st, what):
     from ..engine import options
     if options.is_correlated(st):
         raise ApiError(400, "posthf_hessian",
-                       f"MP2 / CCSD / CCSD(T) では{what}はできません（このアプリでは HF と DFT だけ）．理論を HF か DFT にしてください．")
+                       tr(f"MP2 / CCSD / CCSD(T) では{what}はできません（このアプリでは HF と DFT だけ）．理論を HF か DFT にしてください．",
+                          f"{what} is not available with MP2, CCSD or CCSD(T) (in this app only with HF and DFT). Set the "
+                          f"theory to HF or DFT."))
     if options.resolve_method(st) == "rohf":
         raise ApiError(400, "rohf_hessian",
-                       f"制限開殻 (ROHF / ROKS) では{what}（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．")
+                       tr(f"制限開殻 (ROHF / ROKS) では{what}（解析的ヘシアン）ができません．計算方法を「自動」か「非制限」にしてください．",
+                          f'{what} (it needs an analytic Hessian) is not available with a restricted open-shell '
+                          f'calculation (ROHF / ROKS). Set the method to "Automatic" or "Unrestricted".'))
 
 
 # ====================================================================== scan
@@ -70,38 +75,45 @@ def validate_scan_general(app, structure, st, opts):
     s = app.session
     c = opts.get("coordinate")
     if not isinstance(c, dict):
-        raise ApiError(400, "bad_coordinate", "走査する座標（coordinate: {type, atoms}）を指定してください．")
+        raise ApiError(400, "bad_coordinate", tr("走査する座標（coordinate: {type, atoms}）を指定してください．",
+                                                 "Give the coordinate to scan (coordinate: {type, atoms})."))
     type_ = c.get("type")
     try:
         atoms = geomove.check_atoms(len(s.symbols), type_, c.get("atoms") or [])
     except geomove.MoveError as e:
         raise ApiError(400, e.code, e.message)
-    start = _f(opts.get("start"), "走査の始めの値")
-    stop = _f(opts.get("stop"), "走査の終わりの値")
-    n = _int_opt(opts, "n_points", 13, 3, 101, "点の数")
+    start = _f(opts.get("start"), tr("走査の始めの値", "The start value of the scan"))
+    stop = _f(opts.get("stop"), tr("走査の終わりの値", "The end value of the scan"))
+    n = _int_opt(opts, "n_points", 13, 3, 101, tr("点の数", "The number of points"))
     mode = str(opts.get("mode") or "rigid")
     if mode not in ("rigid", "relaxed"):
-        raise ApiError(400, "bad_options", "走査の方法は「固定」（rigid）か「緩和」（relaxed）にしてください．")
+        raise ApiError(400, "bad_options", tr("走査の方法は「固定」（rigid）か「緩和」（relaxed）にしてください．",
+                                              'The kind of scan must be "Rigid" (rigid) or "Relaxed" (relaxed).'))
     lo, hi = SCAN_LIMITS[type_]
     unit = geomove.UNITS[type_]
     if not (lo <= start <= hi and lo <= stop <= hi) or start == stop:
         raise ApiError(400, "bad_options",
-                       f"{geomove.NAMES_JA[type_]}の範囲は {lo:g} {unit} から {hi:g} {unit} の間で，始めと終わりを別の値にしてください．")
+                       tr(f"{geomove.NAMES[type_]}の範囲は {lo:g} {unit} から {hi:g} {unit} の間で，始めと終わりを別の値にしてください．",
+                          f"The range of the {geomove.NAMES[type_]} must lie between {lo:g} {unit} and {hi:g} {unit}, "
+                          f"with different values for the start and the end."))
     if type_ == "dihedral" and abs(stop - start) > 360.0:
-        raise ApiError(400, "bad_options", "二面角の範囲は 360° 以内にしてください．")
+        raise ApiError(400, "bad_options", tr("二面角の範囲は 360° 以内にしてください．",
+                                              "The range of the dihedral angle must not be larger than 360°."))
     if len(s.symbols) == 2:
         # 0.2.3 path (both atoms move about the midpoint; identical numbers)
         return {"r_min": min(start, stop), "r_max": max(start, stop), "n_points": n}
     if mode == "relaxed" and options.is_correlated(st):
         raise ApiError(400, "posthf_relaxed",
-                       "MP2 / CCSD / CCSD(T) では緩和走査はできません（構造緩和の勾配は HF と DFT だけ）．"
-                       "「固定」にするか，理論を HF か DFT にしてください．")
+                       tr("MP2 / CCSD / CCSD(T) では緩和走査はできません（構造緩和の勾配は HF と DFT だけ）．"
+                          "「固定」にするか，理論を HF か DFT にしてください．",
+                          "A relaxed scan is not available with MP2, CCSD or CCSD(T) (gradients for the geometry optimization "
+                          'exist only for HF and DFT). Choose "Rigid", or set the theory to HF or DFT.'))
     # refuse what a rigid move cannot do (ring, not bonded inside one molecule, linear dihedral)
     try:
         geomove.set_coordinate(s.symbols, s.coords, type_, atoms, start)
     except geomove.MoveError as e:
         raise ApiError(400, e.code, e.message)
-    max_steps = _int_opt(opts, "max_steps", 60, 1, 300, "1 点あたりの最大ステップ数")
+    max_steps = _int_opt(opts, "max_steps", 60, 1, 300, tr("1 点あたりの最大ステップ数", "The maximum number of steps per point"))
     from ..engine import reaction as rx
     return {"coordinate": {"type": type_, "atoms": atoms}, "values": rx.scan_values(type_, start, stop, n),
             "mode": mode, "max_steps": max_steps, "n_points": n}
@@ -150,13 +162,14 @@ def export_scan_xyz(app, body):
     s = app.session
     scans = s.results["scans"]
     if not scans:
-        raise ApiError(404, "no_result", "走査の結果がありません．先に走査を実行してください．")
+        raise ApiError(404, "no_result", tr("走査の結果がありません．先に走査を実行してください．", "There is no scan result. Run ⑤ Scan first."))
     sid = body.get("id")
     sc = next((x for x in scans if x["id"] == sid), None) if sid else scans[-1]
     if sc is None:
-        raise ApiError(404, "no_result", f"走査「{sid}」はありません．")
+        raise ApiError(404, "no_result", tr(f"走査「{sid}」はありません．", f"There is no scan '{sid}'."))
     if not all("coords" in p for p in sc["points"]):
-        raise ApiError(404, "no_result", "この走査には構造が保存されていません（古いバージョンの結果です）．")
+        raise ApiError(404, "no_result", tr("この走査には構造が保存されていません（古いバージョンの結果です）．",
+                                            "No structures were saved with this scan (it is a result of an older version)."))
     c = sc.get("coordinate") or {"label": "", "unit": "Å"}
     parts = []
     for p in sc["points"]:
@@ -175,9 +188,10 @@ def export_scan_xyz(app, body):
 def validate_tsearch(app, structure, st, opts):
     s = app.session
     if len(s.symbols) < 3:
-        raise ApiError(400, "needs_polyatomic", "遷移状態の探索には原子が 3 個以上必要です．")
-    _mean_field_only(st, "遷移状態の探索")
-    return {"max_steps": _int_opt(opts, "max_steps", 100, 5, 500, "最大ステップ数")}
+        raise ApiError(400, "needs_polyatomic", tr("遷移状態の探索には原子が 3 個以上必要です．",
+                                                   "The transition-state search needs at least 3 atoms."))
+    _mean_field_only(st, tr("遷移状態の探索", "The transition-state search"))
+    return {"max_steps": _int_opt(opts, "max_steps", 100, 5, 500, tr("最大ステップ数", "The maximum number of steps"))}
 
 
 def run_tsearch(payload, emit):
@@ -193,7 +207,7 @@ def run_tsearch(payload, emit):
 def apply_tsearch(session, out, revision):
     fin = out["final"]
     structure = session.replace_geometry(fin["coords"], fin["point_group"], fin["sym"])
-    structure["geometry_source"] = "遷移状態の探索"
+    structure["geometry_source"] = tr("遷移状態の探索", "transition-state search")
     # the TS frequencies become the vibration result of the session exactly as after ③
     from .core import apply_vibration
     vib = apply_vibration(session, {"scf": out["scf"], "arrays": out["arrays"], "vibration": out["vibration"],
@@ -215,25 +229,34 @@ def _same_settings(a, b):
 
 def validate_irc(app, structure, st, opts):
     s = app.session
-    _mean_field_only(st, "反応経路（IRC）の計算")
+    _mean_field_only(st, tr("反応経路（IRC）の計算", "The reaction path (IRC)"))
     ts = s.results.get("ts")
     if not ts or ts.get("revision") != s.revision:
         raise ApiError(400, "needs_ts",
-                       "先に ⑦ 遷移状態の探索を実行してください．反応経路（IRC）は，虚数振動数が 1 つだけの構造（遷移状態）からたどります．")
+                       tr("先に ⑦ 遷移状態の探索を実行してください．反応経路（IRC）は，虚数振動数が 1 つだけの構造（遷移状態）からたどります．",
+                          "Run ⑦ Transition-state search first. The reaction path (IRC) starts from a structure with "
+                          "exactly one imaginary frequency (a transition state)."))
     if ts.get("verdict") != "ts":
         raise ApiError(400, "needs_ts",
-                       "いまの構造は遷移状態ではありません（虚数振動数が 1 つではありません）．遷移状態の探索をやり直してください．")
+                       tr("いまの構造は遷移状態ではありません（虚数振動数が 1 つではありません）．遷移状態の探索をやり直してください．",
+                          "The current structure is not a transition state (it does not have exactly one imaginary "
+                          "frequency). Run the transition-state search again."))
     if not _same_settings(ts.get("settings"), st):
         raise ApiError(400, "settings_changed",
-                       "遷移状態を求めたときと計算条件（理論・基底など）が違います．同じ条件に戻すか，この条件で遷移状態の探索をやり直してください．")
-    extra = {"max_steps": _int_opt(opts, "max_steps", 150, 10, 1000, "1 方向あたりの最大ステップ数")}
+                       tr("遷移状態を求めたときと計算条件（理論・基底など）が違います．同じ条件に戻すか，この条件で遷移状態の探索をやり直してください．",
+                          "The calculation settings (theory, basis set, …) differ from those used for the transition "
+                          "state. Go back to the same settings, or run the transition-state search again with the current "
+                          "ones."))
+    extra = {"max_steps": _int_opt(opts, "max_steps", 150, 10, 1000, tr("1 方向あたりの最大ステップ数",
+                                                                        "The maximum number of steps per direction"))}
     step = opts.get("step", 0.1)
     try:
         step = float(step)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         step = float("nan")
     if not 0.01 <= step <= 0.3:
-        raise ApiError(400, "bad_options", "IRC の刻み（step）は 0.01 から 0.3 Å の間の数値にしてください．")
+        raise ApiError(400, "bad_options", tr("IRC の刻み（step）は 0.01 から 0.3 Å の間の数値にしてください．",
+                                              "The step of the IRC (step) must be a number between 0.01 and 0.3 Å."))
     extra["step"] = step
     vib = s.results.get("vibration")
     if vib and vib.get("revision") == s.revision and vib.get("modes"):
@@ -273,17 +296,22 @@ def keep_cancelled_irc(app, body):
     from ..session import json_part
     job = app.jobs.get(str(body.get("job_id") or ""))
     if job is None or job.kind != "irc":
-        raise ApiError(404, "no_job", "その反応経路（IRC）の計算が見つかりません．")
+        raise ApiError(404, "no_job", tr("その反応経路（IRC）の計算が見つかりません．", "This reaction path (IRC) calculation was not found."))
     if job.status != "cancelled":
-        raise ApiError(400, "not_cancelled", "取り消した IRC の計算だけを，片側の結果として残せます．")
+        raise ApiError(400, "not_cancelled", tr("取り消した IRC の計算だけを，片側の結果として残せます．",
+                                                "Only a canceled IRC calculation can be kept as a one-sided result."))
     s = app.require_structure()
     with job.lock:
         ev = next((e for e in job.events if e.get("type") == "irc_side"), None)
     if ev is None:
-        raise ApiError(404, "no_result", "1 つ目の向きが終わる前に取り消したので，残せる経路がありません．")
+        raise ApiError(404, "no_result", tr("1 つ目の向きが終わる前に取り消したので，残せる経路がありません．",
+                                            "The calculation was canceled before the first direction had finished, so "
+                                            "there is no path to keep."))
     ts = s.results.get("ts")
     if job.revision != s.revision or not ts or ts.get("revision") != s.revision:
-        raise ApiError(409, "stale", "構造が変わったので，取り消した IRC の片側の結果は残せません．")
+        raise ApiError(409, "stale", tr("構造が変わったので，取り消した IRC の片側の結果は残せません．",
+                                        "The structure has changed, so the one-sided result of the canceled IRC cannot "
+                                        "be kept."))
     if s.store.get("irc_cancel_kept") == job.id:
         return 200, json_part({"results": dict(s.results)})
     with s.lock:
@@ -298,7 +326,8 @@ def _irc_or_404(app):
     s = app.session
     res = s.results.get("irc")
     if not res:
-        raise ApiError(404, "no_result", "反応経路（IRC）の結果がありません．先に計算してください．")
+        raise ApiError(404, "no_result", tr("反応経路（IRC）の結果がありません．先に計算してください．",
+                                            "There is no result of a reaction path (IRC). Run the calculation first."))
     return s, res
 
 
@@ -402,21 +431,25 @@ def use_geometry(app, body):
     from ..engine import symmetry
     from ..session import json_part
     if app.jobs.busy():
-        raise ApiError(409, "busy", "計算中は構造を変えられません．計算が終わるのを待つか，計算を中止してください．")
+        raise ApiError(409, "busy", tr("計算中は構造を変えられません．計算が終わるのを待つか，計算を中止してください．",
+                                       "The structure cannot be changed while a calculation is running. Wait until it "
+                                       "finishes, or cancel it."))
     s = app.require_structure()
     if s.structure_kind != "molecule":
-        raise ApiError(400, "wrong_structure_kind", "この操作は分子でだけ使えます．")
+        raise ApiError(400, "wrong_structure_kind", tr("この操作は分子でだけ使えます．", "This is available only for molecules."))
     label = str(body.get("label") or "")[:120]
     if body.get("restore") == "irc_ts":
         snap = s.store.get("irc")
         if not snap or not s.results.get("irc"):
-            raise ApiError(404, "no_result", "反応経路（IRC）の結果がないので，遷移状態に戻れません．")
+            raise ApiError(404, "no_result", tr("反応経路（IRC）の結果がないので，遷移状態に戻れません．",
+                                                "There is no result of a reaction path (IRC), so it is not possible to go "
+                                                "back to the transition state."))
         with s.lock:
             irc = s.results["irc"]
             ts_frame = irc["points"][irc["ts_index"]]["coords"]
             Q, t, _ = _frame_transform(ts_frame, snap["coords"])
             structure = s.replace_geometry(snap["coords"], snap["point_group"], snap["sym"])
-            structure["geometry_source"] = label or "遷移状態（IRC から戻る）"
+            structure["geometry_source"] = label or tr("遷移状態（IRC から戻る）", "transition state (back from the IRC)")
             if snap.get("scf") is not None and snap.get("arrays") is not None:
                 keep = {k: v for k, v in snap["arrays"].items()
                         if k not in ("revision", "settings", "symbols", "coords", "scf_id")}
@@ -442,16 +475,22 @@ def use_geometry(app, body):
     coords = body.get("coords")
     try:
         X = np.asarray(coords, float)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_coords", "座標（coords）は 原子の数 × 3 の数値の配列で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_coords", tr("座標（coords）は 原子の数 × 3 の数値の配列で指定してください．",
+                                             "The coordinates (coords) must be an array of numbers with the shape number "
+                                             "of atoms × 3."))
     if X.shape != (len(s.symbols), 3) or not np.all(np.isfinite(X)):
         raise ApiError(400, "bad_coords",
-                       f"座標（coords）は 原子の数 × 3（{len(s.symbols)} × 3）の数値の配列で指定してください．")
+                       tr(f"座標（coords）は 原子の数 × 3（{len(s.symbols)} × 3）の数値の配列で指定してください．",
+                          f"The coordinates (coords) must be an array of numbers with the shape number of atoms × 3 "
+                          f"({len(s.symbols)} × 3)."))
     if len(X) > 1:
         d = np.linalg.norm(X[:, None] - X[None], axis=2)
         d[np.diag_indices(len(X))] = np.inf
         if d.min() < 0.3:
-            raise ApiError(400, "bad_coords", "原子どうしが近すぎます（0.3 Å 未満）．この構造は使えません．")
+            raise ApiError(400, "bad_coords", tr("原子どうしが近すぎます（0.3 Å 未満）．この構造は使えません．",
+                                                 "Two atoms are too close to each other (less than 0.3 Å). This structure "
+                                                 "cannot be used."))
     symmetrize = bool(body.get("symmetrize", False))
     tol = float(s.load_options["tolerance"])
     if not symmetrize:

@@ -107,4 +107,17 @@ ok((mb.svg.match(/class="od-broken"/g) || []).length === 1, 'one broken-symmetry
 ok(mb.legend.items.some((it) => it.kind === 'broken'), 'legend entry for the marker');
 ok(JSON.stringify(C.brokenPoints(resB, 'restricted')) === '[3]' && C.brokenPoints(res, null).length === 0, 'brokenPoints');
 
+// ---- many orbitals ([TiF6]2-, 「すべて」): the figure becomes higher, no name above or below the plot
+const many = [];
+for (let i = 0; i < 40; i++) many.push(line(`m${i}`, `${i + 1}a1`, 'a1', `${i + 1}a1`, [0, 1, 2, 3].map((k) => (i < 3 ? -5400 + 10 * i : -40 + i + 0.1 * k)), i < 30 ? 2 : 0));
+const resM = Object.assign({}, res, { lines: many, homo: ['m29', 'm29', 'm29', 'm29'] });
+const mm2 = C.buildWalshSvg({ res: resM, W: 355, H: 378, view: { valence: false, nVirtual: 20 } });
+const nameY = [...mm2.svg.matchAll(/<text x="[^"]*" y="([^"]*)" text-anchor="(?:end|start)" font-size="12" fill="[^"]*"[^>]*><tspan/g)].map((q) => Number(q[1]));
+ok(nameY.length === 80, `80 names at the edges: ${nameY.length}`);
+ok(Math.min(...nameY) >= mm2.g.t && Math.max(...nameY) <= mm2.g.t + mm2.g.ph + 4, `names inside the plot: ${Math.min(...nameY)}–${Math.max(...nameY)}`);
+ok(mm2.g.H > 378 && m.g.H === 440, `higher only when needed: ${mm2.g.H}, ${m.g.H}`);
+// "−5400" ends 7 px before the axis and must not reach the rotated axis title (x < 18)
+const ticksX = Number(/<text x="([\d.]+)" y="[^"]*" text-anchor="end" font-size="12" fill="#3D4A55">/.exec(mm2.svg)[1]);
+ok(ticksX - C.numberWidth('−5,000', 12) >= 14 && ticksX > 43, `wide numbers beside the axis title: ${ticksX}`);
+
 console.log(JSON.stringify({ failures, checks }));

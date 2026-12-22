@@ -4,7 +4,7 @@
 // the register* functions below when it is evaluated.  main.js, actions.js, panel-left.js,
 // store.js and selftest.js read these lists; they never name a feature themselves.
 // See docs/API.md section 10.2 for a walk-through.
-import { S } from './strings.js';
+import { S, L, LANG } from './strings.js';
 import { state } from './store.js';
 
 const tabs = [];
@@ -47,14 +47,31 @@ export function kindMatches(entry, st) {
 
 // ---------------- strings and styles ----------------
 
-/** Merge UI strings into S (strings.js).  A key that already exists is an error and is ignored. */
+function isDict(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Merge UI strings into S (strings.js): registerStrings({ ja: { key: '…' }, en: { key: '…' } }), both
+ * with the same keys; the dictionary of the page's language is used.  A key missing in one of them
+ * is an error (the other language's text is shown).  A key that already exists is an error and is
+ * ignored.  A plain { key: text } is Japanese only: it still works, and tests/test_i18n_guards.py lists it.
+ */
 export function registerStrings(obj) {
-  for (const k of Object.keys(obj || {})) {
+  let dict = obj || {};
+  if (isDict(dict.ja) && isDict(dict.en)) {
+    const { ja, en } = dict;
+    for (const k of new Set([...Object.keys(ja), ...Object.keys(en)])) {
+      if (!(k in ja) || !(k in en)) problem(`registerStrings: key "${k}" is missing in ${k in ja ? 'en' : 'ja'}`);
+    }
+    dict = LANG === 'en' ? { ...ja, ...en } : { ...en, ...ja };
+  }
+  for (const k of Object.keys(dict)) {
     if (Object.prototype.hasOwnProperty.call(S, k)) {
       problem(`registerStrings: duplicate key "${k}"`);
       continue;
     }
-    S[k] = obj[k];
+    S[k] = dict[k];
   }
 }
 
@@ -289,7 +306,7 @@ export function methodLine(res, st) {
   }
   const ml = res.method_label || '';
   let head = ml;
-  if (['mp2', 'ccsd', 'ccsd_t'].includes(s.theory) && theory) head = `${theory}（参照 ${ml}）`;
+  if (['mp2', 'ccsd', 'ccsd_t'].includes(s.theory) && theory) head = L(`${theory}（参照 ${ml}）`, `${theory} (reference ${ml})`);
   else if (theory && theory !== 'HF' && ml.indexOf(theory) < 0) head = `${ml} ${theory}`;
   const b = (meta.basis_sets || []).find((x) => x.id === s.basis);
   const basis = s.basis ? ` / ${b ? b.label : s.basis}` : '';

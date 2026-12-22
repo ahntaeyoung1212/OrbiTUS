@@ -1,4 +1,5 @@
 // Self-test steps of the feature `vibspec` (orders 200–): IR view after ③, Raman job, thermochemistry.
+import { L } from '../strings.js';
 import { state, set } from '../store.js';
 import { registerSelfTest } from '../registry.js';
 import { showVibView } from '../panel-vib.js';
@@ -80,7 +81,7 @@ registerSelfTest({
     await sleep(200);
     const rsc = $('input.vs-num', box);
     check(rsc && rsc.value === '0.900', `Raman scale input ${rsc && rsc.value}`);
-    check($$('table.vs-table thead th', box).length === 7, `Raman table columns ${$$('table.vs-table thead th', box).length} (expected 7 with 補正後)`);
+    check($$('table.vs-table thead th', box).length === 7, `Raman table columns ${$$('table.vs-table thead th', box).length} ${L('(expected 7 with 補正後)', '(expected 7 with the scaled column)')}`);
     rsc.value = '1';
     rsc.dispatchEvent(new Event('change'));
     await sleep(100);

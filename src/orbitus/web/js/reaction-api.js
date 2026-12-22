@@ -1,6 +1,6 @@
 // Stage SC page helper: POST /api/geometry/use (scan point, IRC end, back to the TS).
 import { api } from './api.js';
-import { S } from './strings.js';
+import { S, L } from './strings.js';
 import { state, touch, jobRunning } from './store.js';
 import { ctx, applyNewStructure } from './actions.js';
 import { restoredResults } from './registry.js';
@@ -38,8 +38,9 @@ export async function useGeometry(coords, opts) {
       }
     }
     const pg = r.structure.point_group ? r.structure.point_group.schoenflies : '?';
-    addLog('info', `作業構造を変えました: ${o.label || ''}（点群 ${pg}，revision ${r.structure.revision}）`);
-    toast(`作業構造を変えました（点群 ${pg}）．`, { kind: 'ok' });
+    addLog('info', L(`作業構造を変えました: ${o.label || ''}（点群 ${pg}，revision ${r.structure.revision}）`,
+      `The working structure was changed: ${o.label || ''} (point group ${pg}, revision ${r.structure.revision})`));
+    toast(L(`作業構造を変えました（点群 ${pg}）．`, `The working structure was changed (point group ${pg}).`), { kind: 'ok' });
     return true;
   } catch (e) {
     showError(e);

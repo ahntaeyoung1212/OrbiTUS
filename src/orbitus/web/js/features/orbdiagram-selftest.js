@@ -44,7 +44,7 @@ registerSelfTest({
     check(d < 1e-4, `1πu not degenerate: ${d} eV`);
     check(pi.map((l) => l.label_start).sort().join(',') === '1b1,3a1', `1πu comes from ${pi.map((l) => l.label_start)}`);
     const tb = tabButton('orbpath');
-    check(tb && !tb.hidden, 'tab 軌道の相関 not shown');
+    check(tb && !tb.hidden, 'orbpath tab not shown');
     tb.click();
     await sleep(300);
     const paths = $$('#page-orbpath .od-svg path[data-line]').length;

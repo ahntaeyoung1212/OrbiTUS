@@ -9,15 +9,28 @@ import { registerStrings, registerCss, registerSettingControl } from '../registr
 import { solventData, loadSolvents, solventEntry, solventShort } from '../environment-list.js';
 
 registerStrings({
-  envSolvent: '溶媒',
-  envNone: 'なし（気相）',
-  envEps: 'ε = {eps}',
-  envPcm: '溶媒を連続誘電体とみなす IEF-PCM で計算します（分子のまわりの空洞の外を，誘電率 ε の誘電体で置き換えます）．',
-  envGas: '分子軌道ダイアグラム（CrystOD）は溶媒を入れずに気相で計算します．',
-  envLog: '溶媒 {label}（{model}，ε = {eps}）：静電的な溶媒和エネルギー {ev} eV（{kj} kJ/mol）',
-  envLoadFailed: '溶媒の一覧を読み込めませんでした．',
-  envModGas: '気相で計算（溶媒なし）',
-  envModGasLong: '分子軌道ダイアグラムは CrystOD が溶媒を入れずに（気相で）計算します．エネルギー準位のタブの軌道（{solvent}）とは少し違います．',
+  ja: {
+    envSolvent: '溶媒',
+    envNone: 'なし（気相）',
+    envEps: 'ε = {eps}',
+    envPcm: '溶媒を連続誘電体とみなす IEF-PCM で計算します（分子のまわりの空洞の外を，誘電率 ε の誘電体で置き換えます）．',
+    envGas: '分子軌道ダイアグラム（CrystOD）は溶媒を入れずに気相で計算します．',
+    envLog: '溶媒 {label}（{model}，ε = {eps}）：静電的な溶媒和エネルギー {ev} eV（{kj} kJ/mol）',
+    envLoadFailed: '溶媒の一覧を読み込めませんでした．',
+    envModGas: '気相で計算（溶媒なし）',
+    envModGasLong: '分子軌道ダイアグラムは CrystOD が溶媒を入れずに（気相で）計算します．エネルギー準位のタブの軌道（{solvent}）とは少し違います．',
+  },
+  en: {
+    envSolvent: 'Solvent',
+    envNone: 'None (gas phase)',
+    envEps: 'ε = {eps}',
+    envPcm: 'The solvent is treated as a continuous dielectric with IEF-PCM (outside a cavity around the molecule there is a dielectric medium with the dielectric constant ε).',
+    envGas: 'The MO diagram (CrystOD) is calculated in the gas phase, without the solvent.',
+    envLog: 'Solvent: {label} ({model}, ε = {eps}). Electrostatic solvation energy: {ev} eV ({kj} kJ/mol)',
+    envLoadFailed: 'The list of solvents could not be loaded.',
+    envModGas: 'Gas phase (no solvent)',
+    envModGasLong: 'CrystOD calculates the MO diagram without the solvent (in the gas phase). Its orbitals differ slightly from those in the "Energy levels" tab ({solvent}).',
+  },
 });
 
 registerCss('css/excited.css');

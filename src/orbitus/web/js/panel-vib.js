@@ -1,5 +1,5 @@
 // Tab 「振動準位」: summary, level diagram, harmonic potential, table of modes.
-import { S, t } from './strings.js';
+import { S, t, L } from './strings.js';
 import { h, esc, fmt, labelHtml, safeHtml, sumHtml } from './format.js';
 import { state, on, staleReason } from './store.js';
 import { selectMode } from './actions.js';
@@ -66,7 +66,7 @@ export function initVib() {
     summary, banner, imagBanner, lowBanner, hint, box, harm, det);
   if (extraViews.length) {
     // switch 準位 | IR | ラマン | 熱化学 at the top; 「準位」 is today's view, unchanged
-    const views = [{ id: 'levels', label: S.vibViewLevels || '準位' }].concat(extraViews.slice().sort((a, b) => a.order - b.order));
+    const views = [{ id: 'levels', label: S.vibViewLevels || L('準位', 'Levels') }].concat(extraViews.slice().sort((a, b) => a.order - b.order));
     const seg = h('div', { class: 'seg seg-small vib-views' });
     viewBtns = views.map((v) => {
       const b = h('button', { type: 'button', text: v.label, 'data-view': v.id });

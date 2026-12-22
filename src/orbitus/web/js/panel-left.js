@@ -1,9 +1,9 @@
 // Left panel: 計算設定 (+ registered setting controls), estimate hint, running job card,
 // the registered actions (「計算」 and the collapsible 「発展」).
-import { S, t } from './strings.js';
+import { S, t, L, COMMA } from './strings.js';
 import { h, esc, fmtTime, multName, HA_EV } from './format.js';
 import { state, on, jobRunning } from './store.js';
-import { updateSettings, runJob, cancelJob, reapplySymmetry, fmtDuration, isCorrelated, estimateKey } from './actions.js';
+import { updateSettings, runJob, cancelJob, reapplySymmetry, shownTolerance, fmtDuration, isCorrelated, estimateKey } from './actions.js';
 import { linePlot } from './plot.js';
 import { allActions, actionFor, actionDone, circled, jobSpec, allSettingControls, kindMatches, structureKind } from './registry.js';
 
@@ -113,11 +113,16 @@ export function initLeft() {
   });
   const tolIn = h('input', { type: 'number', step: '0.01', min: '0.001', max: '1' });
   const tolBtn = h('button', { class: 'btn btn-small', type: 'button', text: S.applyStructure });
-  const applyTol = () => {
+  const applyTol = async () => {
     const v = parseFloat(tolIn.value);
-    if (!(v > 0)) { tolIn.value = state.tolerance; return; }
+    if (!(v > 0)) { tolIn.value = shownTolerance(state); return; }
+    const before = state.tolerance;
+    const typed = tolIn.value;
     state.tolerance = v;
-    reapplySymmetry();
+    const done = await reapplySymmetry();
+    if (done === false) state.tolerance = before; // refused: back to the last value that worked
+    // also after Enter (the field keeps the focus): the value really used can be smaller than the one typed
+    if (done === false || (done && tolIn.value === typed)) tolIn.value = shownTolerance(state);
   };
   tolBtn.addEventListener('click', applyTol);
   tolIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyTol(); });
@@ -226,7 +231,7 @@ function renderSettings(st) {
   if (document.activeElement !== el.sp.input) el.sp.input.value = s.spin;
   el.mSel.value = s.method;
   el.symChk.checked = st.symmetrize;
-  if (document.activeElement !== el.tolIn) el.tolIn.value = st.tolerance;
+  if (document.activeElement !== el.tolIn) el.tolIn.value = shownTolerance(st);
   // spin info
   const m = (s.spin | 0) + 1;
   let html = `${esc(S.spinHelp)}<br><b>${esc(t('multiplicity', { m, name: multName(m) }))}</b>`;
@@ -234,7 +239,7 @@ function renderSettings(st) {
   const N = st.structure && typeof st.structure.n_electrons === 'number' ? st.structure.n_electrons - (s.charge | 0)
     : st.estimate && typeof st.estimate.n_electrons === 'number' ? st.estimate.n_electrons : null;
   if (N !== null && (N - s.spin) % 2 === 0 && s.spin <= N) {
-    html += `，${esc(t('spinCounts', { a: (N + s.spin) / 2, b: (N - s.spin) / 2 }))}`;
+    html += `${COMMA}${esc(t('spinCounts', { a: (N + s.spin) / 2, b: (N - s.spin) / 2 }))}`;
   }
   el.spinInfo.innerHTML = html;
   // registered setting controls
@@ -281,7 +286,7 @@ function renderEstimate(st) {
   // Line 1: the backend's one-sentence hint (basis size + qualitative), used as given.
   // Line 2: the per-action seconds.  Neither repeats the other.
   let first = e.hint ? String(e.hint).trim() : (typeof e.nao === 'number' ? t('nao', { n: e.nao }) : '');
-  if (first && !/[．。.!！?？]$/.test(first)) first += '．';
+  if (first && !/[．。.!！?？]$/.test(first)) first += L('．', '.'); // i18n-ok: ends of a sentence in both languages
   let html = first ? `<div class="est-hint">${esc(first)}</div>` : '';
   const sec = e.seconds || {};
   // actions with `estimate: true` (key from meta.estimate_keys) or their own `estimateKey`
@@ -290,7 +295,7 @@ function renderEstimate(st) {
     .filter(([, a, k]) => k && typeof sec[k] === 'number' && !blockReason(a.kind, st, true))
     .map(([n, , k]) => `<span class="est-t${e.cost && e.cost[k] === 'heavy' ? ' heavy' : ''}">${circled(n)} ${esc(fmtDuration(sec[k]))}</span>`);
   const pending = st.estimatePending ? ` <span class="sub">(${esc(S.estimating)})</span>` : '';
-  if (items.length) html += `<div class="est-times"><span class="est-lab">${esc(S.estTimes)}</span> ${items.join('<span class="est-sep">，</span>')}${pending}</div>`;
+  if (items.length) html += `<div class="est-times"><span class="est-lab">${esc(S.estTimes)}</span> ${items.join(`<span class="est-sep">${COMMA}</span>`)}${pending}</div>`;
   else html += pending;
   el.est.innerHTML = html;
 }

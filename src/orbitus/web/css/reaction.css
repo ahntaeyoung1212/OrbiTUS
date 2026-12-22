@@ -38,3 +38,24 @@
 .irc-ends { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .irc-ends .card { margin: 0; }
 .irc-ends .sub { font-size: 12.5px; }
+
+/* ---- English only: longer words in the tab "Scan" ---- */
+html[lang="en"] #page-scan .ctl-nowrap { flex-wrap: wrap; }
+html[lang="en"] #page-scan .ctl-nowrap { row-gap: 3px; margin-bottom: 6px; }
+html[lang="en"] #page-scan .ctl-nowrap .seg { flex: 0 0 auto; }
+html[lang="en"] #page-scan .ctl-nowrap .spacer { flex: 1 0 100%; }
+html[lang="en"] #page-scan .scan-showing { flex-wrap: wrap; gap: 6px 10px; }
+html[lang="en"] #page-scan .scan-showing > :first-child { flex: 1 0 100%; }
+
+html[lang="en"] #page-scan .kv { grid-template-columns: fit-content(46%) 1fr; }
+html[lang="en"] #page-scan .kv .v .num { white-space: nowrap; }
+
+/* ---- English only: tab "Reaction path" ---- */
+html[lang="en"] #page-reaction .kv { grid-template-columns: fit-content(46%) 1fr; }
+html[lang="en"] #page-reaction .kv .v .num, html[lang="en"] #page-reaction .kv .v.num { white-space: nowrap; }
+html[lang="en"] #page-reaction .card h3 { flex-wrap: wrap; gap: 2px 8px; }
+html[lang="en"] #page-reaction .card h3 > span { white-space: nowrap; }
+html[lang="en"] #page-reaction .ctl-nowrap b { white-space: nowrap; }
+html[lang="en"] #page-reaction .ctl-nowrap { flex-wrap: wrap; }
+html[lang="en"] #page-reaction .irc-player { flex-wrap: wrap; }
+html[lang="en"] #page-reaction .irc-player .num { flex: 1 0 100%; text-align: left; }

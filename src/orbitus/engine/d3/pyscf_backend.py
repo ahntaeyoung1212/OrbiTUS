@@ -21,6 +21,7 @@ import types
 
 import numpy as np
 
+from ...i18n import tr
 from . import d3bj
 
 ORBITUS_BACKEND = True
@@ -38,9 +39,11 @@ class DFTD3Dispersion:
     def __init__(self, mol, xc="hf", version="d3bj", atm=False):
         version = str(version).lower()
         if version != "d3bj":
-            raise d3bj.D3Error("d3_version", f"分散力補正 {version} はこのアプリでは使えません（D3(BJ) だけです）．")
+            raise d3bj.D3Error("d3_version", tr(f"分散力補正 {version} はこのアプリでは使えません（D3(BJ) だけです）．",
+                                               f"The dispersion correction {version} is not available in this app (only D3(BJ) is)."))
         if atm:
-            raise d3bj.D3Error("d3_version", "3 体項つきの分散力補正はこのアプリでは使えません．")
+            raise d3bj.D3Error("d3_version", tr("3 体項つきの分散力補正はこのアプリでは使えません．",
+                                               "A dispersion correction with the three-body term is not available in this app."))
         self.mol = mol
         self.xc = xc
         self.version = version
@@ -60,7 +63,8 @@ class DFTD3Dispersion:
 
 class _NoD4:
     def __init__(self, *a, **k):
-        raise d3bj.D3Error("d4_unavailable", "D4 分散力補正はこのアプリでは使えません．")
+        raise d3bj.D3Error("d4_unavailable", tr("D4 分散力補正はこのアプリでは使えません．",
+                                               "The D4 dispersion correction is not available in this app."))
 
 
 def install():

@@ -7,6 +7,7 @@
 //
 // Built on the pure helpers of chart.js (scales, ticks) rather than on Chart itself: Chart has no
 // label gutters beside the plot.  DOM-free (node checks in tests/orbdiagram_check.mjs).
+import { L } from './strings.js';
 import { linearScale, chartTicks, fmtTick, escXml, linePath } from './chart.js';
 
 export const CORE_EV = -60; // lines below this at every point count as core levels
@@ -16,6 +17,11 @@ const MUTED = '#66737F';
 const AXIS = '#7E8A95';
 const GRID = '#EEF1F3';
 const SELECT = '#06A654';
+// legend
+const NO_LABEL = L('（ラベルなし）', '(no label)');
+const OCCUPIED = L('占有', 'Occupied');
+const VIRTUAL = L('空', 'Virtual');
+const BROKEN = L('対称性の破れ（説明は下）', 'Broken symmetry (see below)');
 const fin = (v) => typeof v === 'number' && isFinite(v);
 
 /** SVG <tspan> markup of an orbital / irrep label: '1b1' -> 1b + subscript 1, "1a2''" -> 1a₂″, '2σg' -> 2σ + g. */
@@ -129,6 +135,13 @@ export function textWidth(t, fs) {
   return w;
 }
 
+/** Width (px) of a number at font size fs: digits and signs 0.6 em, point and comma 0.3 em. */
+export function numberWidth(t, fs) {
+  let w = 0;
+  for (const ch of String(t)) w += (/[.,]/.test(ch) ? 0.3 : 0.6) * fs;
+  return w;
+}
+
 /**
  * Legend entries [{w}] (pixel widths) placed left to right from x0, wrapped onto new rows so that
  * no entry passes x0 + maxW.  Returns [{x, row}] and the number of rows.
@@ -161,35 +174,41 @@ export function energyRange(lines) {
   return [a - p, b + p];
 }
 
+const LABEL_GAP = 13; // px between the orbital names at an edge
+
 /**
  * The diagram.  model: {res, view: {channel, valence, nVirtual}, W, H, cursor (point index or
  * null), selection ({line, point} or null), interactive}.  Returns {svg, X, Y, g, targets:
- * [{line, point, px, py}]}.
+ * [{line, point, px, py}]}.  H is a wish: with so many orbital names at an edge that they do not fit
+ * below each other, the figure becomes higher (the height used is g.H).
  */
 export function buildWalshSvg(m) {
   const res = m.res;
   const W = Math.max(320, m.W || 640);
-  const H = Math.max(260, m.H || 420);
   const lines = visibleLines(res, m.view);
   const colors = colorMap(res);
   const xs = res.path.x;
   const n = xs.length;
   const homo = res.homo || [];
-  const ticksW = 50;
+  const [ya, yb] = energyRange(lines);
+  // room for the axis title (18 px) and the widest number of the energy axis
+  const yChars = chartTicks(ya, yb, 6);
+  const ticksW = Math.max(50, Math.ceil(25 + Math.max(...yChars.ticks.map((v) => numberWidth(fmtTick(v, yChars.decimals), 12)))));
   const gut = Math.max(46, Math.min(78, W * 0.1));
   const broken = brokenPoints(res, m.view && m.view.channel);
   // legend entries: irrep colours, line styles, the broken-symmetry marker when there is one
   const used = irrepOrder(lines);
-  const leg = used.map((ir) => ({ kind: 'irrep', ir, w: 24 + (ir ? textWidth(ir, 12) + 2 : textWidth('（ラベルなし）', 12)) }))
-    .concat([{ kind: 'occ', w: 26 + textWidth('占有', 12) }, { kind: 'virt', w: 26 + textWidth('空', 12) },
+  const leg = used.map((ir) => ({ kind: 'irrep', ir, w: 24 + (ir ? textWidth(ir, 12) + 2 : textWidth(NO_LABEL, 12)) }))
+    .concat([{ kind: 'occ', w: 26 + textWidth(OCCUPIED, 12) }, { kind: 'virt', w: 26 + textWidth(VIRTUAL, 12) },
       { kind: 'homo', w: 26 + textWidth('HOMO', 12) }])
-    .concat(broken.length ? [{ kind: 'broken', w: 16 + textWidth('対称性の破れ（説明は下）', 12) }] : []);
+    .concat(broken.length ? [{ kind: 'broken', w: 16 + textWidth(BROKEN, 12) }] : []);
   const legL = legendLayout(leg, ticksW, W - ticksW - 8);
   const g = { l: ticksW + gut, r: gut + 6, t: 40, b: 52 + 18 * legL.rows };
   g.pw = Math.max(60, W - g.l - g.r);
+  const names = [[0, homo[0]], [n - 1, homo[n - 1]]].map(([k, hm]) => edgeLabels(lines, k, hm));
+  const H = Math.max(260, m.H || 420, g.t + g.b + 6 + LABEL_GAP * (Math.max(...names.map((q) => q.length)) - 1));
   g.ph = Math.max(60, H - g.t - g.b);
   const X = linearScale(xs[0], xs[n - 1], g.l, g.l + g.pw);
-  const [ya, yb] = energyRange(lines);
   const Y = linearScale(ya, yb, g.t + g.ph, g.t);
   const yBottom = g.t + g.ph;
   let s = '';
@@ -214,12 +233,12 @@ export function buildWalshSvg(m) {
   s += `<line x1="${g.l}" x2="${g.l}" y1="${g.t}" y2="${yBottom}" stroke="${AXIS}" stroke-dasharray="2 3"/>`;
   s += `<line x1="${g.l + g.pw}" x2="${g.l + g.pw}" y1="${g.t}" y2="${yBottom}" stroke="${AXIS}" stroke-dasharray="2 3"/>`;
   s += `<line x1="${ticksW}" x2="${W - 6}" y1="${yBottom}" y2="${yBottom}" stroke="${AXIS}"/>`;
-  s += `<text transform="translate(13 ${g.t + g.ph / 2}) rotate(-90)" text-anchor="middle" font-size="12.5" fill="${MUTED}">軌道エネルギー (eV)</text>`;
+  s += `<text transform="translate(13 ${g.t + g.ph / 2}) rotate(-90)" text-anchor="middle" font-size="12.5" fill="${MUTED}">${L('軌道エネルギー (eV)', 'Orbital energy (eV)')}</text>`;
   s += `<text x="${g.l + g.pw / 2}" y="${yBottom + 36}" text-anchor="middle" font-size="12.5" fill="${MUTED}">${escXml(res.path.label || '')}</text>`;
   // point groups: ends above the edges, the path group in the middle
   s += `<text x="${g.l}" y="16" text-anchor="middle" font-size="14" font-weight="700" fill="${INK}">${groupTspans(res.start_group, 14)}</text>`;
   s += `<text x="${g.l + g.pw}" y="16" text-anchor="middle" font-size="14" font-weight="700" fill="${INK}">${groupTspans(res.end_group, 14)}</text>`;
-  s += `<text x="${g.l + g.pw / 2}" y="16" text-anchor="middle" font-size="12.5" fill="${MUTED}">経路の点群 ${groupTspans(res.path_group, 12.5)}（線の色）</text>`;
+  s += `<text x="${g.l + g.pw / 2}" y="16" text-anchor="middle" font-size="12.5" fill="${MUTED}">${L('経路の点群', 'Path group')} ${groupTspans(res.path_group, 12.5)}${L('（線の色）', ' (line colors)')}</text>`;
   // cursor (slider position)
   if (fin(m.cursor) && m.cursor >= 0 && m.cursor < n) {
     const x = X(xs[m.cursor]).toFixed(1);
@@ -228,7 +247,7 @@ export function buildWalshSvg(m) {
   // points where the SCF solution breaks the symmetry (res.broken): ▲ above the plot
   for (const k of broken) {
     const x = X(xs[k]);
-    s += `<path class="od-broken" d="M${(x - 5).toFixed(1)} ${g.t - 3} L${(x + 5).toFixed(1)} ${g.t - 3} L${x.toFixed(1)} ${g.t - 12} Z" fill="#E65100"><title>対称性の破れ（同じラベルの軌道のエネルギーがそろっていない点）</title></path>`;
+    s += `<path class="od-broken" d="M${(x - 5).toFixed(1)} ${g.t - 3} L${(x + 5).toFixed(1)} ${g.t - 3} L${x.toFixed(1)} ${g.t - 12} Z" fill="#E65100"><title>${L('対称性の破れ（同じラベルの軌道のエネルギーがそろっていない点）', 'Broken symmetry (orbitals with the same label have different energies at this point)')}</title></path>`;
   }
   // lines: one path per run of equal style (occupied solid, empty dashed, HOMO thicker)
   s += `<g clip-path="url(#${m.clipId || 'od-clip'})">`;
@@ -263,12 +282,9 @@ export function buildWalshSvg(m) {
     }
   }
   // edge labels
-  const homoL = homo[0];
-  const homoR = homo[n - 1];
-  for (const [k, side] of [[0, 'L'], [n - 1, 'R']]) {
-    const items = edgeLabels(lines, k, side === 'L' ? homoL : homoR);
+  for (const [items, side] of [[names[0], 'L'], [names[1], 'R']]) {
     for (const it of items) it.y = Y(it.e);
-    declutter(items, 13, g.t + 4, yBottom - 2);
+    declutter(items, LABEL_GAP, g.t + 4, yBottom - 2);
     const xe = side === 'L' ? g.l : g.l + g.pw;
     for (const it of items) {
       const c = colors[it.irrep] || MUTED;
@@ -286,11 +302,11 @@ export function buildWalshSvg(m) {
     const ly = H - 10 - 18 * (legL.rows - 1 - legL.pos[i].row);
     const sw = (stroke, w, dash) => `<line x1="${lx}" x2="${lx + 22}" y1="${ly - 4}" y2="${ly - 4}" stroke="${stroke}" stroke-width="${w}"${dash ? ' stroke-dasharray="6 4"' : ''}/>`;
     const tx = (t, dx) => `<text x="${(lx + dx).toFixed(1)}" y="${ly}" font-size="12" fill="${INK}">${t}</text>`;
-    if (it.kind === 'irrep') s += `<line x1="${lx}" x2="${lx + 20}" y1="${ly - 4}" y2="${ly - 4}" stroke="${colors[it.ir] || MUTED}" stroke-width="3"/>` + tx(it.ir ? labelTspans(it.ir, 12) : '（ラベルなし）', 24);
-    else if (it.kind === 'occ') s += sw(INK, 1.7) + tx('占有', 26);
-    else if (it.kind === 'virt') s += sw(INK, 1.7, true) + tx('空', 26);
+    if (it.kind === 'irrep') s += `<line x1="${lx}" x2="${lx + 20}" y1="${ly - 4}" y2="${ly - 4}" stroke="${colors[it.ir] || MUTED}" stroke-width="3"/>` + tx(it.ir ? labelTspans(it.ir, 12) : NO_LABEL, 24);
+    else if (it.kind === 'occ') s += sw(INK, 1.7) + tx(OCCUPIED, 26);
+    else if (it.kind === 'virt') s += sw(INK, 1.7, true) + tx(VIRTUAL, 26);
     else if (it.kind === 'homo') s += sw(INK, 3.2) + tx('HOMO', 26);
-    else s += `<path d="M${lx + 1} ${ly} L${lx + 11} ${ly} L${lx + 6} ${ly - 9} Z" fill="#E65100"/>` + tx('対称性の破れ（説明は下）', 16);
+    else s += `<path d="M${lx + 1} ${ly} L${lx + 11} ${ly} L${lx + 6} ${ly - 9} Z" fill="#E65100"/>` + tx(BROKEN, 16);
   });
   const defs = `<defs><clipPath id="${m.clipId || 'od-clip'}"><rect x="${g.l - 2}" y="${g.t - 6}" width="${g.pw + 4}" height="${g.ph + 12}"/></clipPath></defs>`;
   return { svg: defs + s, X, Y, g: Object.assign(g, { W, H }), targets, lines, colors, legend: { items: leg, ...legL } };

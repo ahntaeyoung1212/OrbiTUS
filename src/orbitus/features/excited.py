@@ -18,6 +18,7 @@ import os
 import threading
 
 from ..errors import ApiError
+from ..i18n import tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 from ..engine import options
@@ -37,29 +38,34 @@ def parse_options(opts, st):
         n = int(raw)
         if isinstance(raw, float) and raw != n:
             raise ValueError
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "状態の数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("状態の数は整数で指定してください．", "The number of states must be an integer."))
     if not 1 <= n <= 30:
-        raise ApiError(400, "bad_options", "状態の数は 1 から 30 の間にしてください．")
+        raise ApiError(400, "bad_options", tr("状態の数は 1 から 30 の間にしてください．",
+                                               "The number of states must be between 1 and 30."))
     triplet = opts.get("triplet", False)
     if not isinstance(triplet, bool):
-        raise ApiError(400, "bad_options", "triplet は true か false で指定してください．")
+        raise ApiError(400, "bad_options", tr("triplet は true か false で指定してください．", "triplet must be true or false."))
     tda = opts.get("tda", None)
     if tda is not None and not isinstance(tda, bool):
-        raise ApiError(400, "bad_options", "tda は true か false で指定してください．")
+        raise ApiError(400, "bad_options", tr("tda は true か false で指定してください．", "tda must be true or false."))
     kind = options.resolve_method(st)
     if triplet and kind == "unrestricted":
         raise ApiError(400, "bad_options",
-                       "非制限法（UHF / UKS）では一重項・三重項を選べません（計算される状態には両方が含まれます）．"
-                       "「一重項」のまま実行してください．")
+                       tr("非制限法（UHF / UKS）では一重項・三重項を選べません（計算される状態には両方が含まれます）．"
+                          "「一重項」のまま実行してください．",
+                          "With an unrestricted method (UHF / UKS), singlet or triplet cannot be chosen (the calculated "
+                          "states include both). Leave the choice at \"Singlet\" and run the calculation."))
     return {"nstates": n, "triplet": triplet, "tda": triplet if tda is None else tda}
 
 
 def validate(app, structure, st, opts):
     if options.resolve_method(st) == "rohf":
         raise ApiError(400, "rohf_excited",
-                       "制限開殻 (ROHF / ROKS) では励起状態を計算できません．計算方法を「自動」か「非制限」にするか，"
-                       "閉殻の分子にしてください．")
+                       tr("制限開殻 (ROHF / ROKS) では励起状態を計算できません．計算方法を「自動」か「非制限」にするか，"
+                          "閉殻の分子にしてください．",
+                          "Excited states are not available with restricted open-shell (ROHF / ROKS). Set the method to "
+                          "\"Automatic\" or \"Unrestricted\", or use a closed-shell molecule."))
     return parse_options(opts, st)
 
 
@@ -79,8 +85,11 @@ def run(payload, emit):
         if payload.get("tda") or "positive" not in str(exc) and "saddle" not in str(exc) and "potrf" not in str(exc):
             raise
         raise ApiError(400, "unstable_scf",
-                       "基底状態の SCF 解が不安定なため，TDA を使わない計算（TDHF / TDDFT）では励起状態を求められませんでした．"
-                       "「TDA（タム–ダンコフ近似）を使う」にチェックを入れて計算し直してください．", detail=str(exc)) from exc
+                       tr("基底状態の SCF 解が不安定なため，TDA を使わない計算（TDHF / TDDFT）では励起状態を求められませんでした．"
+                          "「TDA（タム–ダンコフ近似）を使う」にチェックを入れて計算し直してください．",
+                          "The SCF solution of the ground state is unstable, so the excited states could not be calculated "
+                          "without TDA (TDHF / TDDFT). Check \"Use TDA (Tamm–Dancoff approximation)\" and run the "
+                          "calculation again."), detail=str(exc)) from exc
     return {"excited": res, "store": store, "scf": scf_res, "arrays": scf_arrays,
             "set_scf": not options.is_correlated(payload["settings"])}
 
@@ -107,7 +116,8 @@ def _current(app):
         res = s.results.get(KIND)
         store = s.store.get(KIND)
     if not res or store is None or res.get("revision") != s.revision:
-        raise ApiError(404, "no_result", "この構造の励起状態の結果がありません．先に ⑥ 励起状態を実行してください．")
+        raise ApiError(404, "no_result", tr("この構造の励起状態の結果がありません．先に ⑥ 励起状態を実行してください．",
+                                             "There are no excited states for this structure. Run ⑥ Excited states first."))
     return s, res, store
 
 
@@ -117,10 +127,12 @@ def cube(app, q):
     s, res, store = _current(app)
     state = app._int(q.get("state"), "state")
     if not 1 <= state <= len(res["states"]):
-        raise ApiError(400, "bad_options", f"状態の番号 {state} は範囲外です（1–{len(res['states'])}）．")
+        raise ApiError(400, "bad_options", tr(f"状態の番号 {state} は範囲外です（1–{len(res['states'])}）．",
+                                               f"State number {state} is out of range (1–{len(res['states'])})."))
     which = str(q.get("which") or "hole")
     if which not in ("hole", "particle", "density"):
-        raise ApiError(400, "bad_options", "which は hole，particle，density のどれかにしてください．")
+        raise ApiError(400, "bad_options", tr("which は hole，particle，density のどれかにしてください．",
+                                               "which must be hole, particle or density."))
     points = app._points(q.get("points", 60))
     key = (id(store), res["revision"], state, which, points)
     with _cube_lock:
@@ -170,12 +182,15 @@ def export_uvvis_csv(app, body):
         e_max = body.get("e_max")
         e_min = None if e_min is None else float(e_min)
         e_max = None if e_max is None else float(e_max)
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "sigma_ev，points，e_min，e_max は数値で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("sigma_ev，points，e_min，e_max は数値で指定してください．",
+                                               "sigma_ev, points, e_min and e_max must be numbers."))
     if not 0.01 <= sigma <= 2.0:
-        raise ApiError(400, "bad_options", "幅 σ は 0.01 から 2 eV の間にしてください．")
+        raise ApiError(400, "bad_options", tr("幅 σ は 0.01 から 2 eV の間にしてください．",
+                                               "The width σ must be between 0.01 and 2 eV."))
     if not 50 <= points <= 20000:
-        raise ApiError(400, "bad_options", "点の数は 50 から 20000 の間にしてください．")
+        raise ApiError(400, "bad_options", tr("点の数は 50 から 20000 の間にしてください．",
+                                               "The number of points must be between 50 and 20000."))
     path = os.path.join(s.workspace_dir(), f"{s.structure['name']}-uvvis.csv")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(excited.uvvis_csv(res, sigma, points, e_min, e_max))
@@ -203,7 +218,7 @@ def estimate(ctx):
         return None
     try:
         n = max(1, min(30, int(ex.get("nstates", 10))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = 10
     triplet = bool(ex.get("triplet", False))
     tda = ex.get("tda")

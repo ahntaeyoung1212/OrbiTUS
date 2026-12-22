@@ -198,6 +198,18 @@ def test_group_theory_co2_ch4():
         assert rows[m["irrep"]]["raman_active"] == m["raman_active"]
 
 
+def test_selection_table_lists_only_irreps_of_gamma_vib():
+    """Rows of the selection-rule table = irreps of Γ_vib: no row with count 0 (was: Πg in CO2)."""
+    st = settings(theory="hf", basis="sto-3g")
+    for mol, want in ((H2O, {"a1": 2, "b2": 1}), (CO2, {"σg+": 1, "σu+": 1, "πu": 1}), (HI, {"σ+": 1}),
+                      (CH4, {"a1": 1, "e": 1, "t2": 2})):
+        _, _, _, v = run_vib(mol, st)
+        rows = v["selection"]["irreps"]
+        assert {r["irrep"]: r["count"] for r in rows} == want
+        assert {m["irrep"] for m in v["modes"]} == set(want)
+        assert all(n > 0 for _, n in v["gamma_vib_counts"])
+
+
 def test_selection_block_other_kinds():
     v = {"gamma_vib_counts": [["A", 3]], "gamma_vib": "3A"}
     sel = vibspec.selection_block(v, {"kind": "c1"}, "C1")

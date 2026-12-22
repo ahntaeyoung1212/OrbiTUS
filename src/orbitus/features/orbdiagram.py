@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 
 from ..errors import ApiError
+from ..i18n import tr
 from ..jobkinds import JobKind, register
 from ..registry import register_export, register_route
 
@@ -33,18 +34,20 @@ def _target(app, opts):
     if opts.get("target_example"):
         path = options.example_path(str(opts["target_example"]))
         if path is None or not os.path.exists(path):
-            raise ApiError(404, "no_example", f"例題「{opts['target_example']}」はありません．")
+            raise ApiError(404, "no_example", tr(f"例題「{opts['target_example']}」はありません．",
+                                                 f"There is no sample molecule '{opts['target_example']}'."))
         with open(path, encoding="utf-8") as f:
             text, name = f.read(), os.path.basename(path)
     else:
         text = opts.get("target_text")
         name = str(opts.get("target_filename") or "target.xyz")
         if not isinstance(text, str) or not text.strip():
-            raise ApiError(400, "no_target", "2 つ目の構造（XYZ）を貼り付けるか，ファイルか例題を選んでください．")
+            raise ApiError(400, "no_target", tr("2 つ目の構造（XYZ）を貼り付けるか，ファイルか例題を選んでください．",
+                                                "Paste the second structure (XYZ), or choose a file or a sample molecule."))
     try:
         symbols, coords, _ = xyzio.parse_structure(text, name)
     except xyzio.StructureError as e:
-        raise ApiError(400, "bad_target", f"2 つ目の構造を読めません: {e}")
+        raise ApiError(400, "bad_target", tr(f"2 つ目の構造を読めません: {e}", f"The second structure cannot be read: {e}"))
     # the end point gets the same treatment as the working geometry (same tolerance,
     # symmetrised if the working geometry was): its point group is then detected cleanly
     # with the tight tolerance used along the path. Orientation does not matter (aligned later).
@@ -60,14 +63,17 @@ def validate(app, structure, st, opts):
     from ..engine import orbpath
     s = app.session
     if len(s.symbols) < 2:
-        raise ApiError(400, "needs_molecule", "原子 1 個ではウォルシュ図・相関図は描けません．分子を読み込んでください．")
+        raise ApiError(400, "needs_molecule", tr("原子 1 個ではウォルシュ図・相関図は描けません．分子を読み込んでください．",
+                                                 "A Walsh / correlation diagram cannot be drawn for a single atom. Load a "
+                                                 "molecule."))
     o = dict(opts or {})
     try:
         nv = int(o.get("n_virtual", orbpath.DEFAULT_N_VIRTUAL))
-    except (TypeError, ValueError):
-        raise ApiError(400, "bad_options", "空軌道の数は整数で指定してください．")
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "bad_options", tr("空軌道の数は整数で指定してください．", "The number of virtual orbitals must be an integer."))
     if not 0 <= nv <= N_VIRTUAL_MAX:
-        raise ApiError(400, "bad_options", f"空軌道の数は 0 から {N_VIRTUAL_MAX} の間にしてください．")
+        raise ApiError(400, "bad_options", tr(f"空軌道の数は 0 から {N_VIRTUAL_MAX} の間にしてください．",
+                                              f"The number of virtual orbitals must be between 0 and {N_VIRTUAL_MAX}."))
     if o.get("kind") == "interpolate":
         tsym, tx = _target(app, o)
         o["target"], o["target_symbols"] = tx, tsym
@@ -150,7 +156,8 @@ def _result_and_arrays(app):
         res = s.results.get("orbpath")
         arr = s.store.get("orbpath")
     if not res or arr is None or arr.get("id") != res.get("id"):
-        raise ApiError(404, "no_result", "ウォルシュ図・相関図の結果がありません．先に計算してください．")
+        raise ApiError(404, "no_result", tr("ウォルシュ図・相関図の結果がありません．先に計算してください．",
+                                            "There is no result of a Walsh / correlation diagram. Calculate one first."))
     return s, res, arr
 
 
@@ -160,7 +167,8 @@ def route_cube(app, q):
     s, res, arr = _result_and_arrays(app)
     point = App._int(q.get("point"), "point")
     if not 0 <= point < len(arr["coords"]):
-        raise ApiError(400, "bad_options", f"点の番号 {point} は範囲外です（0 から {len(arr['coords']) - 1}）．")
+        raise ApiError(400, "bad_options", tr(f"点の番号 {point} は範囲外です（0 から {len(arr['coords']) - 1}）．",
+                                              f"The point number {point} is out of range (0 to {len(arr['coords']) - 1})."))
     line = str(q.get("line") or "")
     points = App._points(q.get("points", "60"))
     for ch, ids in arr["line_ids"].items():
@@ -168,7 +176,7 @@ def route_cube(app, q):
             m = ids.index(line)
             break
     else:
-        raise ApiError(400, "bad_options", f"線「{line}」はありません．")
+        raise ApiError(400, "bad_options", tr(f"線「{line}」はありません．", f"There is no line '{line}'."))
     key = (point, line, points)
     with s.lock:
         hit = arr["cubes"].get(key)
@@ -257,7 +265,7 @@ def _estimate(ctx):
     o = req.get("orbpath") if isinstance(req.get("orbpath"), dict) else {}
     try:
         n = max(3, min(61, int(o.get("n_points", 19))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = 19
     st = ctx["settings"]
     t_scf = ctx["raw_times"]["scf"] - options.correlation_seconds(ctx["nao"], ctx["nelec"] or ctx["nao"], st["theory"],

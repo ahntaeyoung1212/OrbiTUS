@@ -10,6 +10,7 @@
 // start value; afterwards new clicks in the viewer (when it is reachable) update the picker, and
 // the atoms chosen in the lists are marked in the viewer. The current value is measured on the
 // working geometry (state.structure). Pure helpers are exported for the node checks.
+import { L } from './strings.js';
 import { state } from './store.js';
 import { ctx } from './actions.js';
 import { h, esc, fmt } from './format.js';
@@ -31,7 +32,7 @@ export {
  * coordPicker(container, {types, onChange, value}) -> {get, set, destroy, el}.
  * value: optional start {type, atoms}; else the viewer picks; else defaultCoord.
  * rigid: true -> also check that a rigid move can change the coordinate (bonded chain, not in a ring,
- *   not linear; the rules of engine/geomove.py); get() then carries `problem` (Japanese text or '').
+ *   not linear; the rules of engine/geomove.py); get() then carries `problem` (a text or '').
  */
 export function coordPicker(container, opts) {
   const o = opts || {};
@@ -64,7 +65,7 @@ export function coordPicker(container, opts) {
   const selRow = h('div', { class: 'cp-atoms' });
   const valueEl = h('div', { class: 'cp-value' });
   const errEl = h('div', { class: 'cp-error', hidden: true });
-  const hint = h('div', { class: 'sub cp-hint', text: '3D 表示で原子を順にクリックしてからこの画面を開くと，その原子が選ばれます（2 個: 結合長，3 個: 結合角，4 個: 二面角）．' });
+  const hint = h('div', { class: 'sub cp-hint', text: L('3D 表示で原子を順にクリックしてからこの画面を開くと，その原子が選ばれます（2 個: 結合長，3 個: 結合角，4 個: 二面角）．', 'If you click atoms one after another in the 3D view before you open this window, those atoms are chosen (2: bond length, 3: bond angle, 4: dihedral angle).') });
   const root = h('div', { class: 'coordpicker' }, seg, selRow, valueEl, errEl, hint);
   container.append(root);
 
@@ -76,7 +77,7 @@ export function coordPicker(container, opts) {
     selRow.innerHTML = '';
     if (!cur) return;
     cur.atoms.forEach((ai, k) => {
-      const sel = h('select', { 'aria-label': `原子 ${k + 1}`, 'data-k': String(k) });
+      const sel = h('select', { 'aria-label': L(`原子 ${k + 1}`, `Atom ${k + 1}`), 'data-k': String(k) });
       sel.innerHTML = optionsHtml(ai);
       sel.addEventListener('change', () => {
         const at = cur.atoms.slice();
@@ -93,13 +94,13 @@ export function coordPicker(container, opts) {
     if (!cur) {
       valueEl.textContent = '';
       errEl.hidden = false;
-      errEl.textContent = avail.length ? '座標を選んでください．' : 'この分子には選べる座標がありません．';
+      errEl.textContent = avail.length ? L('座標を選んでください．', 'Choose a coordinate.') : L('この分子には選べる座標がありません．', 'This molecule has no coordinate to choose.');
       return;
     }
     const ok = validCoord(cur, n);
     errEl.hidden = ok;
     if (!ok) {
-      errEl.textContent = '同じ原子を 2 回選んでいます．別々の原子を選んでください．';
+      errEl.textContent = L('同じ原子を 2 回選んでいます．別々の原子を選んでください．', 'The same atom is chosen twice. Choose different atoms.');
       valueEl.textContent = '';
       return;
     }
@@ -108,7 +109,7 @@ export function coordPicker(container, opts) {
     errEl.textContent = pr;
     const v = measureCoord(coords, cur);
     const d = cur.type === 'bond' ? 4 : 2;
-    valueEl.innerHTML = `${esc(COORD_NAMES[cur.type])} <b>${esc(coordLabel(elements, cur))}</b>: 現在の値 <b class="num">${esc(fmt(v, d))} ${esc(COORD_UNITS[cur.type])}</b>`;
+    valueEl.innerHTML = `${esc(COORD_NAMES[cur.type])} <b>${esc(coordLabel(elements, cur))}</b>: ${L('現在の値', 'current value')} <b class="num">${esc(fmt(v, d))} ${esc(COORD_UNITS[cur.type])}</b>`;
   }
 
   function current() {

@@ -3,6 +3,7 @@
 //    molecular level to the fragment levels it is made of (zoom with the wheel, pan by dragging,
 //    hover = composition, click = orbital in 3D).
 //  - splittingSvg(): the textbook d-orbital splitting diagram of one spin channel.
+import { L } from './strings.js';
 import { esc, fmt, labelSvg } from './format.js';
 import { niceTicks, safeRange } from './plot.js';
 import { thinLabels, spreadLabels } from './leveldiagram.js';
@@ -172,20 +173,21 @@ export class FragDiagram {
       s += `<line x1="${g.axisW - 5}" x2="${g.axisW}" y1="${y}" y2="${y}" class="axis-line"/>`;
       s += `<text x="${g.axisW - 8}" y="${y + 4.5}" text-anchor="end" class="tick">${esc(fmt(v, dec))}</text>`;
     }
-    s += `<text transform="translate(14 ${g.top + g.ph / 2}) rotate(-90)" text-anchor="middle" class="axis-title">エネルギー (eV)</text></g>`;
+    s += `<text transform="translate(14 ${g.top + g.ph / 2}) rotate(-90)" text-anchor="middle" class="axis-title">${L('エネルギー (eV)', 'Energy (eV)')}</text></g>`;
     // column titles
     const fa = res.fragments[0];
     const fb = res.fragments[1];
     const title = (x, t, sub, anchor, color) => `<text x="${x}" y="17" text-anchor="${anchor}" class="lf-col-title"${color ? ` fill="${color}"` : ''}>${esc(t)}</text>` +
       (sub ? `<text x="${x}" y="32" text-anchor="${anchor}" class="lf-col-sub">${esc(sub)}</text>` : '');
-    s += title(g.A.barX + g.A.barW / 2, `A: ${fa.label}`, fa.d_count !== undefined && fa.d_count !== null ? dText(fa.d_count) : (fa.rough ? '収束せず（目安）' : ''), 'middle', FRAG_COLORS[0]);
-    s += title(g.M.barX + g.M.barW / 2, res.molecule.name || '分子', '', 'middle', null);
-    s += title(g.B.barX + g.B.barW / 2, `B: ${fb.label}`, fb.rough ? '収束せず（目安）' : '', 'middle', FRAG_COLORS[1]);
+    s += title(g.A.barX + g.A.barW / 2, `A: ${fa.label}`, fa.d_count !== undefined && fa.d_count !== null ? dText(fa.d_count) : (fa.rough ? L('収束せず（目安）', 'not converged (guide only)') : ''), 'middle', FRAG_COLORS[0]);
+    s += title(g.M.barX + g.M.barW / 2, res.molecule.name || L('分子', 'Molecule'), '', 'middle', null);
+    s += title(g.B.barX + g.B.barW / 2, `B: ${fb.label}`, fb.rough ? L('収束せず（目安）', 'not converged (guide only)') : '', 'middle', FRAG_COLORS[1]);
     // the display shift of a charged fragment, written at its column
     [[g.A, 0], [g.B, 1]].forEach(([cg, k]) => {
       const sh = this.shiftOf(k);
       if (Math.abs(sh) >= 0.05) {
-        const t = `${sh > 0 ? '+' : '−'}${fmt(Math.abs(sh), 1)} eV ずらして表示`;
+        const de = `${sh > 0 ? '+' : '−'}${fmt(Math.abs(sh), 1)} eV`;
+        const t = L(`${de} ずらして表示`, `shifted by ${de}`);
         s += `<text x="${cg.barX + cg.barW / 2}" y="46" text-anchor="middle" class="lf-shift">${esc(t)}</text>`;
       }
     });
@@ -365,26 +367,30 @@ export class FragDiagram {
     if (col === 'M') {
       const o = res.molecule.orbitals[idx - 1];
       const c = composition(res, idx, 0.02);
-      let h = `<div class="tip-title">${o.label ? esc(o.label) : `MO ${idx}`} <span class="tip-sub">(分子，MO ${idx})</span></div>`;
-      h += `<div class="num">${esc(fmt(o.energy_ev, 3))} eV，占有 ${esc(fmt(o.occupation, o.occupation % 1 ? 2 : 0))}</div>`;
+      let h = `<div class="tip-title">${o.label ? esc(o.label) : `MO ${idx}`} <span class="tip-sub">${L(`(分子，MO ${idx})`, `(molecule, MO ${idx})`)}</span></div>`;
+      h += `<div class="num">${esc(fmt(o.energy_ev, 3))} eV${L('，占有', ', occupation')} ${esc(fmt(o.occupation, o.occupation % 1 ? 2 : 0))}</div>`;
       h += c.parts.map((p) => `<div><span style="color:${FRAG_COLORS[p.fragment]}">■</span> ${esc(res.fragments[p.fragment].label)} ${esc(p.name)} <b>${pct(p.weight)}</b></div>`).join('');
-      h += `<div class="tip-sub">合計: ${res.fragments.map((f, k) => `${esc(f.label)} ${pct(c.totals[k] || 0)}`).join('，')}</div>`;
+      h += `<div class="tip-sub">${L('合計', 'Total')}: ${res.fragments.map((f, k) => `${esc(f.label)} ${pct(c.totals[k] || 0)}`).join(L('，', ', '))}</div>`;
       const sum = c.parts.reduce((a, p) => a + p.weight, 0);
       if (sum > 1.005) {
-        h += '<div class="tip-sub">重みは Mulliken 型の割合なので，足すと 100 % を超えることがあります（ほかの組み合わせに負の重みがあります）．</div>';
+        h += `<div class="tip-sub">${L('重みは Mulliken 型の割合なので，足すと 100 % を超えることがあります（ほかの組み合わせに負の重みがあります）．',
+          'The weights are Mulliken-type shares, so their sum here can exceed 100 % (other contributions have negative weights).')}</div>`;
       }
       return h;
     }
     const k = 'AB'.indexOf(col);
     const f = res.fragments[k];
     const fo = f.orbitals[idx - 1];
-    let h = `<div class="tip-title">${esc(f.label)} ${esc(foName(fo))} <span class="tip-sub">(フラグメント ${col}，${idx} 番目)</span></div>`;
-    h += `<div class="num">${esc(fmt(fo.energy_ev, 3))} eV，占有 ${esc(fmt(fo.occupation, Math.abs(fo.occupation - Math.round(fo.occupation)) > 1e-3 ? 2 : 0))}</div>`;
+    let h = `<div class="tip-title">${esc(f.label)} ${esc(foName(fo))} <span class="tip-sub">${L(`(フラグメント ${col}，${idx} 番目)`, `(fragment ${col}, no. ${idx})`)}</span></div>`;
+    h += `<div class="num">${esc(fmt(fo.energy_ev, 3))} eV${L('，占有', ', occupation')} ${esc(fmt(fo.occupation, Math.abs(fo.occupation - Math.round(fo.occupation)) > 1e-3 ? 2 : 0))}</div>`;
     const sh = this.shiftOf(k);
-    if (Math.abs(sh) >= 0.05) h += `<div class="tip-sub">図では ${sh > 0 ? '+' : '−'}${esc(fmt(Math.abs(sh), 1))} eV ずらして表示</div>`;
+    if (Math.abs(sh) >= 0.05) {
+      const de = `${sh > 0 ? '+' : '−'}${esc(fmt(Math.abs(sh), 1))} eV`;
+      h += `<div class="tip-sub">${L(`図では ${de} ずらして表示`, `shifted by ${de} in the diagram`)}</div>`;
+    }
     const w = whereGoes(res, k, idx, 0.05);
-    if (w.length) h += `<div class="tip-sub">この軌道が入っている分子軌道:</div>` + w.slice(0, 5).map((x) => `<div>${esc(x.label || `MO ${x.mo}`)} <b>${pct(x.weight)}</b></div>`).join('');
-    else h += '<div class="tip-sub">5 % 以上入っている分子軌道はありません．</div>';
+    if (w.length) h += `<div class="tip-sub">${L('この軌道が入っている分子軌道:', 'Molecular orbitals that contain this orbital:')}</div>` + w.slice(0, 5).map((x) => `<div>${esc(x.label || `MO ${x.mo}`)} <b>${pct(x.weight)}</b></div>`).join('');
+    else h += `<div class="tip-sub">${L('5 % 以上入っている分子軌道はありません．', 'No molecular orbital contains 5 % or more of it.')}</div>`;
     return h;
   }
 
@@ -415,6 +421,8 @@ export function splittingSvg(lf, opts) {
   const W = Math.max(300, opts.W);
   const H = Math.max(240, opts.H);
   const chans = lf.channels;
+  // octahedral first shell in a molecule of another point group: the long text of the server is cut short
+  const lowered = lf.octahedral_shell && ['Oh', 'O', 'Th'].indexOf(lf.point_group) < 0;
   // header rows: spin title, the shape, 「球対称」 (two rows: they overlapped in one)
   const named = chans.some((c) => c.channel !== 'restricted');
   const rowGeom = named ? 34 : 22;
@@ -445,11 +453,11 @@ export function splittingSvg(lf, opts) {
     s += `<line x1="${axisW - 5}" x2="${axisW}" y1="${yy}" y2="${yy}" class="axis-line"/>`;
     s += `<text x="${axisW - 8}" y="${yy + 4.5}" text-anchor="end" class="tick">${esc(fmt(v, dec))}</text>`;
   }
-  s += `<text transform="translate(14 ${top + ph / 2}) rotate(-90)" text-anchor="middle" class="axis-title">エネルギー (eV)</text>`;
+  s += `<text transform="translate(14 ${top + ph / 2}) rotate(-90)" text-anchor="middle" class="axis-title">${L('エネルギー (eV)', 'Energy (eV)')}</text>`;
   const pw = (W - axisW - 8) / chans.length;
   chans.forEach((ch, ci) => {
     const x0 = axisW + 6 + ci * pw;
-    const name = ch.channel === 'alpha' ? 'α スピン' : ch.channel === 'beta' ? 'β スピン' : '';
+    const name = ch.channel === 'alpha' ? L('α スピン', 'α spin') : ch.channel === 'beta' ? L('β スピン', 'β spin') : '';
     if (name) s += `<text x="${x0 + pw / 2}" y="16" text-anchor="middle" class="col-title">${name}</text>`;
     if (ci > 0) s += `<line x1="${x0 - 3}" x2="${x0 - 3}" y1="6" y2="${H - 6}" class="col-sep"/>`;
     // left: barycenter (spherical field); middle: Δ arrow; right: the split levels and their labels.
@@ -463,9 +471,9 @@ export function splittingSvg(lf, opts) {
     const bx = x0 + pw * 0.03;
     const bW = compact ? 0 : Math.max(30, Math.min(110, pw * 0.20, ax - 80 - bx));
     const yb = y(ch.barycenter_ev);
-    s += `<text x="${sx + sW / 2}" y="${rowGeom}" text-anchor="middle" class="lf-col-sub">${esc(lf.octahedral_shell && lf.geometry !== '正八面体' ? '八面体配位' : lf.geometry)}（${esc(lf.point_group)}）</text>`;
+    s += `<text x="${sx + sW / 2}" y="${rowGeom}" text-anchor="middle" class="lf-col-sub">${esc(lowered ? L('八面体配位', 'octahedral coordination') : lf.geometry)}${L('（', ' (')}${esc(lf.point_group)}${L('）', ')')}</text>`;
     if (!compact) {
-      s += `<text x="${bx}" y="${rowBary}" class="lf-col-sub">${pw < 360 ? '球対称' : '球対称（重心）'}</text>`;
+      s += `<text x="${bx}" y="${rowBary}" class="lf-col-sub">${pw < 360 ? L('球対称', 'Spherical') : L('球対称（重心）', 'Spherical (barycenter)')}</text>`;
       for (let k = 0; k < 5; k++) {
         const w = (bW - 4 * 3) / 5;
         const xx = bx + k * (w + 3);
@@ -504,8 +512,8 @@ export function splittingSvg(lf, opts) {
         }
         s += `<rect x="${xx - 2}" y="${yy - 9}" width="${bw + 4}" height="18" class="hit" data-ch="${ch.channel}" data-idx="${idx}"/>`;
       });
-      const lab = lv.irrep ? labelSvg(lv.irrep, 14) : `<tspan>${esc(String(lv.label_irrep || lv.label || '').split('（')[0])}</tspan>`;
-      const small = compact ? `${fmt(lv.energy_ev, 2)} eV` : `${fmt(lv.energy_ev, 2)} eV，d ${Math.round(lv.d_weight * 100)} %`;
+      const lab = lv.irrep ? labelSvg(lv.irrep, 14) : `<tspan>${esc(String(lv.label_irrep || lv.label || '').split(/\uff08| \(/)[0])}</tspan>`;
+      const small = compact ? `${fmt(lv.energy_ev, 2)} eV` : `${fmt(lv.energy_ev, 2)} eV${L('，', ', ')}d ${Math.round(lv.d_weight * 100)} %`;
       labels.push({ y: yy, ly: yy, lab, deg, small });
       const p = lv.partner;
       if (p) {
@@ -519,8 +527,8 @@ export function splittingSvg(lf, opts) {
         });
         const plab = p.irrep ? labelSvg(p.irrep, 14) : `<tspan>${esc(p.label || '')}</tspan>`;
         // first line 「b1g 結合性」, second line as for the other levels (it was cut at the edge in a 390 px panel)
-        const pk = p.energy_ev < lv.energy_ev ? '結合性' : 'd 多';
-        const psmall = compact ? `d ${Math.round(p.d_weight * 100)} %` : `${fmt(p.energy_ev, 2)} eV，d ${Math.round(p.d_weight * 100)} %`;
+        const pk = p.energy_ev < lv.energy_ev ? L('結合性', 'bonding') : L('d 多', 'more d');
+        const psmall = compact ? `d ${Math.round(p.d_weight * 100)} %` : `${fmt(p.energy_ev, 2)} eV${L('，', ', ')}d ${Math.round(p.d_weight * 100)} %`;
         labels.push({ y: yp, ly: yp, lab: plab, deg: p.degeneracy, small: psmall, partner: true, tag: pk });
       }
     });

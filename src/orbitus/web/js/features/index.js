@@ -10,6 +10,7 @@
 import { loadFeatures, failureText } from '../featureloader.js';
 import { registerSelfTest } from '../registry.js';
 import { addLog } from '../ui.js';
+import { L } from '../strings.js';
 
 const FEATURES = [
   { module: './core.js', selftest: './core-selftest.js' },
@@ -34,7 +35,8 @@ export const featureFailures = await loadFeatures(
   (m, err) => {
     const text = failureText(`features/${m.replace(/^\.\//, '')}`, err);
     console.error(`feature not loaded: ${text}`);
-    addLog('error', `機能を読み込めませんでした（${text}）．この機能なしで起動しています．`);
+    addLog('error', L(`機能を読み込めませんでした（${text}）．この機能なしで起動しています．`,
+      `A feature could not be loaded (${text}). OrbiTUS is running without it.`));
     registerSelfTest({
       name: `load_feature ${m}`,
       order: 5,

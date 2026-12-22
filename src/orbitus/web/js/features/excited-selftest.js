@@ -1,5 +1,6 @@
 // Self-test step of the `excited` feature (order 300): H2O HF/STO-3G, 4 singlets with CIS,
 // as a student would do it (dialog → job → tab → chart, table, NTO cube).
+import { L } from '../strings.js';
 import { state, set } from '../store.js';
 import { registerSelfTest } from '../registry.js';
 import { excDebug } from '../excited-panel.js';
@@ -44,7 +45,7 @@ registerSelfTest({
     set('tab', 'excited');
     await sleep(250);
     const tab = T.tabButton("excited");
-    check(tab && !tab.hidden, 'tab 励起状態 not shown');
+    check(tab && !tab.hidden, L('tab 励起状態 not shown', 'tab "Excited states" not shown'));
     const rows = $$('#page-excited table.exc-table tbody tr');
     check(rows.length >= 3, `${rows.length} table rows`);
     const d = excDebug();

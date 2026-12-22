@@ -1,6 +1,6 @@
 // Stage SB: dialog 「励起状態」 and tab 「励起状態」 (UV-vis spectrum, state table, transition
 // diagram, natural transition orbitals, selection rules).  Registered by features/excited.js.
-import { S, t } from './strings.js';
+import { S, t, L } from './strings.js';
 import { h, esc, fmt, labelHtml, labelSvg, safeHtml } from './format.js';
 import { api, ApiError } from './api.js';
 import { state, on, staleReason, jobRunning } from './store.js';
@@ -8,7 +8,7 @@ import { runJob, fmtDuration, exportFile, sanitizeSettings, showCustomCube, orbV
 import { modal } from './ui.js';
 import { Chart, buildChartSvg, escXml } from './chart.js';
 import { saveSvgFigure } from './figure.js';
-import { solventShort } from './environment-list.js';
+import { solventShort, solventEntry } from './environment-list.js';
 import { settingSuffix } from './registry.js';
 import { epsilonCurve, peakEpsilon, energyGrid, evNm, EV_TO_NM } from './excited-math.js';
 
@@ -16,6 +16,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const CURVE = '#15202B';
 const STICK = '#1F6FD1';
 const STICK_OFF = '#B5BEC6';
+const COMMA = L('，', ', ');
 
 // ---------------- chart with nm ticks on the top axis in eV mode ----------------
 
@@ -118,6 +119,11 @@ function theoryName(s) {
   return 'HF';
 }
 
+/** A label as a word inside a sentence (English: 'Singlet' -> 'singlet'). */
+function inSentence(label) {
+  return L(label, label.toLowerCase());
+}
+
 function fmtPct(w) {
   return `${Math.round(w * 100)} %`;
 }
@@ -190,7 +196,7 @@ export function openExcitedDialog() {
     for (const [v, b] of segBtns) b.classList.toggle('on', v === triplet);
     const v = read();
     const name = methodName(s, v.tda);
-    const parts = [t('excWillRun', { method: name, theory: theoryName(s), what: unr ? S.excStatesUnr : (triplet ? S.excTriplet : S.excSinglet) })];
+    const parts = [t('excWillRun', { method: name, theory: theoryName(s), what: inSentence(unr ? S.excStatesUnr : (triplet ? S.excTriplet : S.excSinglet)) })];
     if (isCorr(s.theory)) parts.push(t('excCorrNote', { theory: (s.theory === 'ccsd_t' ? 'CCSD(T)' : s.theory.toUpperCase()), method: name }));
     const sol = solventShort(s.solvent);
     if (sol) parts.push(t('excSolventNote', { solvent: sol }));
@@ -321,13 +327,21 @@ function render(st) {
   el.notes.textContent = r.note || '';
   const rows = [];
   const mult = r.multiplicity === 'triplet' ? S.excTriplet : r.multiplicity === 'singlet' ? S.excSinglet : S.excStatesUnr;
-  const sol = r.solvent ? `，${r.solvent.short}（${r.solvent.model}，ε = ${fmt(r.solvent.eps, 2)}，ε<sub>opt</sub> = n² = ${fmt(r.solvent.eps_optical, 3)}）` : '';
+  let sol = '';
+  if (r.solvent) {
+    const short = esc((solventEntry(r.solvent.key) || r.solvent).short);    // in the language of the page
+    const eps = `ε = ${fmt(r.solvent.eps, 2)}${COMMA}ε<sub>opt</sub> = n² = ${fmt(r.solvent.eps_optical, 3)}`;
+    sol = L(`，${short}（${r.solvent.model}，${eps}）`, `, ${short} (${r.solvent.model}, ${eps})`);
+  }
   // the other setting summaries (D3(BJ)); the solvent is written out in full by `sol`
   const extra = settingSuffix(Object.assign({}, r.settings, { solvent: 'none' }));
   rows.push([S.excMethod, `<span class="badge-method">${esc(r.method)}</span> ${esc(r.reference_theory)}/${esc(basisLabel(r.settings.basis))}${esc(extra)}${sol}`]);
-  const gTerm = r.ground && r.ground.term_html ? `${safeHtml(r.ground.term_html)}，` : '';
+  const gTerm = r.ground && r.ground.term_html ? `${safeHtml(r.ground.term_html)}${COMMA}` : '';
   rows.push([S.excGround, `${gTerm}<span class="num">E = ${esc(fmt(r.ground.e_tot_ev, 4))} eV</span>`]);
-  rows.push([S.excStates, `${esc(mult)} ${r.n_states} ${esc(S.excCount)}${r.sets.length !== r.n_states ? `（${esc(t('excSets', { n: r.sets.length }))}）` : ''}，${esc(S.excTime)} ${esc(fmtDuration(r.timing_s))}`]);
+  const sets = r.sets.length !== r.n_states ? esc(t('excSets', { n: r.sets.length })) : '';
+  const count = L(`${esc(mult)} ${r.n_states} ${esc(S.excCount)}${sets && `（${sets}）`}`,
+    `${esc(mult)}: ${r.n_states} ${r.n_states === 1 ? 'state' : esc(S.excCount)}${sets && ` (${sets})`}`);
+  rows.push([S.excStates, `${count}${COMMA}${esc(S.excTime)} ${esc(fmtDuration(r.timing_s))}`]);
   el.summary.innerHTML = rows.map(([kk, v]) => `<div class="k">${esc(kk)}</div><div class="v">${v}</div>`).join('');
   if (tableFor !== r) {
     tableFor = r;
@@ -353,7 +367,18 @@ function basisLabel(id) {
 
 function ruleHtml(s) {
   const cls = s.rule === 'allowed' ? 'exc-ok' : s.rule ? 'exc-no' : 'exc-unk';
-  return `<span class="${cls}">${esc(s.rule_text || '—')}</span>`;
+  return `<span class="${cls}">${esc(ruleText(s))}</span>`;
+}
+
+/** The selection rule in the language of the page (from the code; rule_text is that of the calculation). */
+function ruleText(s) {
+  if (s.rule === 'allowed' && s.polarization) {
+    const pol = s.polarization.join(', ');
+    return L(`許容（${pol} 偏光）`, `allowed (${pol} polarized)`);
+  }
+  if (s.rule === 'symmetry') return L('禁制（対称性）', 'forbidden (symmetry)');
+  if (s.rule === 'spin') return L('禁制（スピン）', 'forbidden (spin)');
+  return s.rule_text || '—';
 }
 
 function orbName(o) {
@@ -373,7 +398,7 @@ function renderRules(r) {
   if (fi) {
     const g = {};
     for (const c of ['x', 'y', 'z']) if (fi[c]) (g[fi[c]] = g[fi[c]] || []).push(c);
-    const txt = Object.keys(g).map((k) => `${g[k].join('，')}: ${labelHtml(k)}`).join('，');
+    const txt = Object.keys(g).map((k) => `${g[k].join(COMMA)}: ${labelHtml(k)}`).join(L('，', '; '));
     html += `<div class="k">${esc(S.excXyz)}</div><div class="v">${txt}</div>`;
   }
   if (r.ground && r.ground.term_html) html += `<div class="k">${esc(S.excGroundSym)}</div><div class="v">${safeHtml(r.ground.term_html)}</div>`;
@@ -386,7 +411,7 @@ function renderRules(r) {
     const g0 = r.ground && r.ground.irrep ? labelHtml(r.ground.irrep) : '';
     const totSym = r.ground_totally_symmetric !== undefined ? r.ground_totally_symmetric !== false
       : r.multiplicity !== 'unrestricted';           // results before 0.3 fixes: closed shells only
-    const list = (r.allowed_state_irreps || (totSym ? r.allowed_irreps : null) || []).map((x) => labelHtml(x)).join('，');
+    const list = (r.allowed_state_irreps || (totSym ? r.allowed_irreps : null) || []).map((x) => labelHtml(x)).join(COMMA);
     if (totSym) {
       rule = `${esc(S.excRuleA.replace('{g}', '§'))}<b>${list}</b>${esc(S.excRuleB)}`.replace('§', g0);
     } else {
@@ -482,7 +507,7 @@ function renderSel() {
   const st0 = r.states[s.states[0] - 1];
   el.selCard.hidden = false;
   const head = h('h3', { html: `<span>${esc(s.names.join(', '))} ${s.term_html ? safeHtml(s.term_html) : ''}</span>` +
-    `<span class="sub num" style="font-weight:400">${esc(fmt(s.energy_ev, 3))} eV，${esc(fmt(s.wavelength_nm, 1))} nm，f = ${esc(fmt(s.f, 4))}</span>` });
+    `<span class="sub num" style="font-weight:400">${esc(fmt(s.energy_ev, 3))} eV${COMMA}${esc(fmt(s.wavelength_nm, 1))} nm${COMMA}f = ${esc(fmt(s.f, 4))}</span>` });
   const rule = h('div', { class: 'exc-sel-rule', html: `${ruleHtml(s)}${s.degeneracy > 1 ? ` <span class="sub">${esc(t('excDegNote', { n: s.degeneracy, name: st0.name }))}</span>` : ''}` });
   const diag = h('div', { class: 'exc-diagram', html: transitionSvg(st0, 360) });
   const w = st0.nto && st0.nto.weight;
@@ -500,7 +525,7 @@ function renderSel() {
 
 async function showNto(r, st0, which) {
   const pts = orbView.points || 60;
-  const title = `${st0.name} ${which === 'hole' ? S.excHole : which === 'particle' ? S.excParticle : S.excDensity}`;
+  const title = `${st0.name} ${inSentence(which === 'hole' ? S.excHole : which === 'particle' ? S.excParticle : S.excDensity)}`;
   const sub = which === 'density' ? S.excDensitySub
     : t('excNtoSub', { term: st0.term || '', w: st0.nto && st0.nto.weight !== null ? fmtPct(st0.nto.weight) : '–' });
   await showCustomCube({
@@ -527,7 +552,9 @@ export function transitionSvg(st, W) {
   let hi = Math.max(...es);
   if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
   const n = list.length;
-  const L = 54; const R = 16;
+  // left margin: the widest energy label ("−16.80": 39 px; about 7.2 px a character), 16 px for tick and axis
+  const numW = 7.2 * Math.max(...es.map((e) => fmt(e, 2).length));
+  const L = Math.max(54, Math.ceil(20 + numW)); const R = 16;
   // Many orbitals (open shells: α and β columns): narrow columns; a label that would touch its left neighbour's
   // goes one row further out, and HOMO/LUMO names are only a tooltip (the state table names them).
   const colW = Math.min(90, (W - L - R) / n);
@@ -576,7 +603,7 @@ export function transitionSvg(st, W) {
     const dy = ly - o.y - (below ? 16 : -8);
     const tip = stagger ? `<title>${esc(o.rel)}</title>` : '';
     s += `<text x="${o.x.toFixed(1)}" y="${(o.y + dy + (below ? 16 : -8)).toFixed(1)}" text-anchor="middle" font-size="13" class="lab">${tip}${lab}${esc(ch)}</text>`;
-    if (!stagger) s += `<text x="${o.x.toFixed(1)}" y="${(o.y + dy + (below ? 28 : -20)).toFixed(1)}" text-anchor="middle" font-size="10.5" class="lab-e">${esc(o.rel)}</text>`;
+    if (!stagger) s += `<text x="${o.x.toFixed(1)}" y="${(o.y + dy + (below ? 30 : -20)).toFixed(1)}" text-anchor="middle" font-size="10.5" class="lab-e">${esc(o.rel)}</text>`;
   }
   s += '</svg>';
   return s;
