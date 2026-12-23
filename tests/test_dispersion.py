@@ -302,7 +302,10 @@ def _pair(settings_none, settings_d3, symbols, coords):
 @pytest.mark.parametrize("kw,symbols,coords", [
     (dict(theory="hf"), *H2O),
     (dict(theory="dft", xc="b3lyp"), *H2O),
-    (dict(theory="dft", xc="pbe", spin=1), ["O", "H"], [[0, 0, 0], [0, 0, 0.97]]),     # UKS
+    # UKS. NH2 (2B1), not OH: the 2-Pi ground state of OH is degenerate, and on the DFT grid the SCF energy
+    # depends on where the unpaired electron points (measured: 1.1e-6 Ha between 0 and 15 degrees), so two
+    # runs can differ by 1e-6 Ha (seen on Windows) and the comparison at 1e-8 Ha below would test nothing.
+    (dict(theory="dft", xc="pbe", spin=1), ["N", "H", "H"], [[0, 0, 0], [0, 0.8036, -0.6347], [0, -0.8036, -0.6347]]),
     (dict(theory="dft", xc="wb97x"), *H2O),
 ])
 def test_single_point_carries_dispersion(kw, symbols, coords):
