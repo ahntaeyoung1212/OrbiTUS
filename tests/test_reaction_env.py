@@ -72,7 +72,15 @@ def test_ts_frequencies_irc_with_environment(case):
     assert irc["complete"] and all(e_["complete"] for e_ in irc["ends"]), irc["note"]
     E = np.array([p["e_ha"] for p in irc["points"]])
     k = irc["ts_index"]
-    assert E[k] == pytest.approx(ts["e_tot_ha"], abs=1e-7) and E[k] == E.max()
+    assert E[k] == pytest.approx(ts["e_tot_ha"], abs=1e-7)
+    j = int(np.argmax(E))
+    # the TS is the highest point of the path. On the Windows runner one run of three had a point 0.056 Ha above
+    # it (case pcm_hf, cause not yet known), so a failure says where that point is and what is around it
+    assert E[k] == E.max(), (
+        f"point {j} of {len(E)} is {E[j] - E[k]:+.6f} Ha above the TS (index {k}); energies around it: "
+        f"{np.round(E[max(0, j - 3):j + 4], 6).tolist()}; relax flags: "
+        f"{[p.get('relax') for p in irc['points'][max(0, j - 3):j + 4]]}; coords: {irc['points'][j].get('coords')}; "
+        f"ends: {[(e_['e_ha'], e_['complete']) for e_ in irc['ends']]}; note: {irc['note']}")
     for end in irc["ends"]:
         e_end, g_end, _ = _direct(S, np.array(end["coords"]), st)
         # the end frames are rotated into the frame of the TS: DFT grids and the PCM cavity grid are
