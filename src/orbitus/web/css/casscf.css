@@ -23,6 +23,7 @@
 .cas-pick-btns { margin-left: auto; display: inline-flex; gap: 6px; }
 .cas-inline, .cas-pick-opts .check { white-space: nowrap; }
 .lvl-picking > .summary { display: none; }
+@media (max-height: 760px) { .lvl-picking > .diag-tools .hint { display: none; } } /* short window: room for the diagram */
 .cas-run { min-width: 72px; }
 
 /* pick mode on the diagram (leveldiagram.js setPick) */

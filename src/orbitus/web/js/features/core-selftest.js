@@ -380,9 +380,16 @@ registerSelfTest({
   run: async (T) => {
     const { $, $$, flushNow, check } = T;
       flushNow();
-      const scrolls = document.documentElement.scrollHeight > window.innerHeight + 1 ||
-        document.documentElement.scrollWidth > window.innerWidth + 1;
-      check(!scrolls, `page scrolls (${document.documentElement.scrollWidth}x${document.documentElement.scrollHeight} in ${window.innerWidth}x${window.innerHeight})`);
+      // a window below the minimum size of #app (app.css) scrolls to every part of the page, a larger one not at all
+      const root = document.documentElement;
+      const app = $('#app').getBoundingClientRect();
+      const small = window.innerWidth < 1080 || window.innerHeight < 600;
+      const scrolls = root.scrollHeight > window.innerHeight + 1 || root.scrollWidth > window.innerWidth + 1;
+      if (small) {
+        check(getComputedStyle(root).overflowX === 'auto' && root.scrollWidth >= app.width - 1 && root.scrollHeight >= app.height - 1,
+          `page cut off: ${Math.round(app.width)}x${Math.round(app.height)}, reachable ${root.scrollWidth}x${root.scrollHeight}`);
+      }
+      check(small || !scrolls, `page scrolls (${document.documentElement.scrollWidth}x${document.documentElement.scrollHeight} in ${window.innerWidth}x${window.innerHeight})`);
       const widths = ['#left', '#center', '#right'].map((s) => Math.round($(s).getBoundingClientRect().width));
       check(widths.every((w) => w > 0), `panel widths ${widths.join(',')}`);
       const hdr = $('#header').getBoundingClientRect();

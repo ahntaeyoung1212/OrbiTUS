@@ -38,6 +38,12 @@ sub, sup { font-size: 0.72em; line-height: 0; }
 [hidden] { display: none !important; }
 
 #app { display: flex; flex-direction: column; height: 100vh; min-height: 600px; min-width: 1080px; }
+/* a window smaller than that (a small laptop screen, or one with 125 % scaling): scroll instead of cutting off */
+@media (max-width: 1079px), (max-height: 599px) {
+  html { overflow: auto; }
+  body { overflow: visible; }
+  #app { height: 100%; }
+}
 
 /* ---------- header ---------- */
 #header {
@@ -354,6 +360,7 @@ svg.plot { display: block; overflow: visible; }
 .lab-sel { font-weight: 700; fill: var(--accent-dark); }
 .lab-e { font-size: 12.5px; fill: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .leader { stroke: #B5BEC6; stroke-width: 1; fill: none; }
+.leader, .lvl-svg .gap { pointer-events: none; } /* drawn over the bars and the "show shape" buttons: must not take their clicks */
 .tag { font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; }
 .tag-homo { fill: var(--accent-dark); }
 .tag-lumo { fill: #5B6B78; }

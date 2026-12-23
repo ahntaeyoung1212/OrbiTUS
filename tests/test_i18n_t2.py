@@ -190,7 +190,7 @@ def test_ts_and_irc_results():
 # --------------------------------------------------------------------------- pages under node
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_page_texts_under_node():
+def test_page_texts_under_node(tmp_path):
     code = """
 globalThis.ORBITUS_LANG = 'en';
 const V = await import(DIR + '/irc-view.js'), C = await import(DIR + '/orbdiagram-chart.js'), R = await import(DIR + '/reaction-coords.js');
@@ -209,6 +209,8 @@ const res = { path: { x: [100, 180], unit: '°', label: 'Bond angle (°)' }, cha
 out.push(C.buildWalshSvg({ res, W: 340, H: 400, view: { nVirtual: 2 }, cursor: 1, selection: { line: 'r1', point: 1 } }).svg);
 console.log(JSON.stringify(out));
 """.replace("DIR", json.dumps("file://" + JSDIR), 1).replace("DIR", json.dumps("file://" + JSDIR))
-    p = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, timeout=60)
+    script = tmp_path / "texts.mjs"          # a file: the command line of Windows is limited
+    script.write_text(code, encoding="utf-8")
+    p = subprocess.run(["node", str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert p.returncode == 0, p.stderr
     assert "Occupied" in p.stdout and not JAPANESE.search(p.stdout), JAPANESE.search(p.stdout)

@@ -6,6 +6,8 @@ operations). OrbiTUS refuses those structures before any SCF with ``modiagram_sy
 every other structure takes exactly the old path.
 """
 
+import re
+
 import pytest
 
 from orbitus.engine import modiagram, options, symmetry, xyzio
@@ -47,6 +49,25 @@ def test_no_other_sample_is_refused():
     assert sorted(refused) == ["CoNH36_3plus", "FeH2O6_2plus"]
 
 
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def _same_text(a, b):
+    """The same text; numbers may differ by 1e-8 or, if printed with d decimals, by one unit of the last one.
+
+    The two runs are separate SCF calculations: with several threads the sums are rounded in another
+    order (4e-13 eV on Windows), far below the SCF threshold (1e-9 Ha) but not zero."""
+    assert NUMBER.sub("#", a) == NUMBER.sub("#", b)
+    for x, y in zip(NUMBER.findall(a), NUMBER.findall(b)):
+        d = len(x.partition(".")[2]) if "." in x and "e" not in x.lower() else None
+        assert x == y or abs(float(x) - float(y)) <= max(1e-8, 1.01 * 10.0 ** -d if d else 0.0), (x, y)
+
+
+def _same_level(a, b):
+    assert {k: v for k, v in a.items() if k != "energy_ev"} == {k: v for k, v in b.items() if k != "energy_ev"}
+    assert a["energy_ev"] == pytest.approx(b["energy_ev"], abs=1e-8)
+
+
 @pytest.mark.parametrize("eid", ["H2O", "C6H6"])
 def test_ordinary_molecules_unchanged(eid, monkeypatch):
     symbols, W = _working(eid)
@@ -54,6 +75,7 @@ def test_ordinary_molecules_unchanged(eid, monkeypatch):
     monkeypatch.setattr(modiagram, "_crystod_mismatch", lambda path, tol: None)   # the path before the check
     old = modiagram.run(symbols, W, HF, options.DEFAULT_TOLERANCE)
     assert new["schoenflies"] == old["schoenflies"] == {"H2O": "C2v", "C6H6": "D6h"}[eid]
-    assert new["homo"] == old["homo"] and new["lumo"] == old["lumo"]
+    _same_level(new["homo"], old["homo"])
+    _same_level(new["lumo"], old["lumo"])
     assert (new["left"], new["right"], new["note"]) == (old["left"], old["right"], old["note"])
-    assert new["html"] == old["html"]
+    _same_text(new["html"], old["html"])

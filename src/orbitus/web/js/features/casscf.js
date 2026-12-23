@@ -10,14 +10,14 @@
 import { S, t, L } from '../strings.js';
 import { h, esc, fmt, labelHtml, HA_EV } from '../format.js';
 import { api } from '../api.js';
-import { state, on, set, staleReason, jobRunning } from '../store.js';
+import { state, on, set, staleReason, jobRunning, flushNow } from '../store.js';
 import {
   runJob, selectOrbital, showCustomCube, fmtDuration, sanitizeSettings, orbView, exportFile, clearOrbital,
 } from '../actions.js';
 import { confirmDialog } from '../ui.js';
 import { Chart } from '../chart.js';
 import { saveSvgFigure } from '../figure.js';
-import { setLevelPicker } from '../panel-levels.js';
+import { setLevelPicker, revealDiagram } from '../panel-levels.js';
 import {
   registerStrings, registerCss, registerResult, registerTab, registerAction, registerJob, settingSuffix,
 } from '../registry.js';
@@ -211,6 +211,8 @@ async function enterPick(st) {
   // planar molecules: the π space is the balanced default (HOMO−1〜LUMO+1 may mix σ and π and break symmetry)
   if (fresh && !pick.userChanged && pick.space) pick.selected = defaultSelection(scf, pick.space.pi);
   updatePick();
+  flushNow(); // the tab may still be hidden
+  revealDiagram();
 }
 
 /** π space when offered and valid, else HOMO−1〜LUMO+1, else HOMO〜LUMO (whole degenerate sets). */

@@ -74,7 +74,7 @@
 .lf-frow label, .lf-lig-q { white-space: nowrap; }
 .lf-lig-row { grid-template-columns: 110px 1fr auto; }
 .lf-atom input { width: 15px; height: 15px; }
-.lf-off { font-size: 11.5px; fill: var(--ink-2); }
+.lf-off { font-size: 11.5px; fill: var(--ink-2); pointer-events: none; } /* may lie over a level at the edge */
 .lf-lab { font-size: 12px; }
 /* Fixes 1: display shift of a charged fragment column, warnings and the spin table of the splitting view */
 .lf-shift { font-size: 11.5px; fill: var(--muted); font-style: italic; }

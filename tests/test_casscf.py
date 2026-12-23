@@ -11,11 +11,19 @@ import os
 
 import numpy as np
 import pytest
+from pyscf.mcscf import mc1step
 
 from conftest import prepare, random_rotation, settings
 from orbitus.engine import calc, casscf, symmetry
 
 N2 = (["N", "N"], [[0, 0, 0], [0, 0, 1.098]])
+# How closely two CASSCF runs of the same problem can agree.  The engine keeps PySCF's default
+# conv_tol = 1e-7 Ha (change of the energy in the last macro iteration), so two runs that both
+# converged may differ by about that much: another number of threads or another BLAS changes the
+# rounding and with it the iteration at which they stop.  Measured for N2 CAS(6,6) / STO-3G: with
+# rounding noise and other orbital signs, the energies end between 3e-10 and 1.6e-8 Ha above a run
+# converged to 1e-12; on Windows the test process ended 1.6e-8 Ha and the HTTP job 0.5e-8 Ha above it.
+CASSCF_TOL = mc1step.CASSCF.conv_tol
 ETHYLENE = (["C", "C", "H", "H", "H", "H"],
             [[0.6695, 0, 0], [-0.6695, 0, 0], [1.23421727, 0.92879675, 0], [1.23421727, -0.92879675, 0],
              [-1.23421727, 0.92879675, 0], [-1.23421727, -0.92879675, 0]])
@@ -125,7 +133,7 @@ def test_n2_cas66_against_pyscf(n2):
     act = [5, 6, 7, 8, 9, 10]
     res, arr = casscf.run(payload(n2, act))
     mc = direct(n2, act, 6)
-    assert abs(res["e_cas_ha"] - mc.e_tot) < 1e-8
+    assert abs(res["e_cas_ha"] - mc.e_tot) < CASSCF_TOL
     assert abs(res["e_hf_ha"] - n2["res"]["e_tot_ha"]) < 1e-8
     assert res["e_cas_ha"] < res["e_hf_ha"] and res["converged"]
     occ = [n["occupation"] for n in res["natural"]]
@@ -182,7 +190,7 @@ def test_ethylene_twisted_and_planar():
     occ = [n["occupation"] for n in res["natural"]]
     assert abs(occ[0] - 1.0) < 0.02 and abs(occ[1] - 1.0) < 0.02
     assert "ビラジカル" in res["interpretation"]
-    assert abs(res["e_cas_ha"] - direct(tw, [h, h + 1], 2).e_tot) < 1e-8
+    assert abs(res["e_cas_ha"] - direct(tw, [h, h + 1], 2).e_tot) < CASSCF_TOL
     pl = scf_of(ETHYLENE, basis="def2-svp")
     h = pl["res"]["homo"]["index"]
     res, _ = casscf.run(payload(pl, [h, h + 1]))
@@ -203,7 +211,7 @@ def test_o2_triplet_rohf_s2():
     assert res["nelecas"] == [5, 3] and res["spin"] == 2
     assert res["s2"] == pytest.approx(2.0, abs=1e-3)
     mc = direct(P, act, (5, 3), ss=2.0)
-    assert abs(res["e_cas_ha"] - mc.e_tot) < 1e-8
+    assert abs(res["e_cas_ha"] - mc.e_tot) < CASSCF_TOL
     assert res["configurations"][0]["pattern"].count("↑") == 2
 
 
@@ -218,7 +226,7 @@ def test_rotated_molecule_same_energy():
              "mf": mf, "mol": mol}
         h = res["homo"]["index"]
         out.append(casscf.run(payload(P, [h - 1, h, h + 1, h + 2]))[0])
-    assert abs(out[0]["e_cas_ha"] - out[1]["e_cas_ha"]) < 1e-8
+    assert abs(out[0]["e_cas_ha"] - out[1]["e_cas_ha"]) < CASSCF_TOL
     assert np.allclose([n["occupation"] for n in out[0]["natural"]], [n["occupation"] for n in out[1]["natural"]],
                        atol=1e-5)
 
@@ -284,7 +292,7 @@ def test_http_casscf(server):
     assert st == 400 and r["error"]["code"] == "cas_no_electrons"
     st, r = server.post("/api/jobs", {"kind": "casscf", "settings": sto, "options": {"orbitals": opts["orbitals"], "nroots": 5}})
     assert st == 400 and r["error"]["code"] == "bad_options"
-    # the job uses the stored orbitals: same energy as the engine on the session arrays
+    # the job uses the stored orbitals: same energy (to CASSCF_TOL) as the engine on the session arrays
     r = server.run_job("casscf", sto, opts)
     assert r["status"] == "done", r
     res = r["result"]
@@ -295,7 +303,7 @@ def test_http_casscf(server):
     P = {"symbols": s.symbols, "coords": a["coords"], "settings": a["settings"], "sym": s.sym,
          "res": s.results["scf"], "arrays": a}
     ref, _ = casscf.run(payload(P, opts["orbitals"]))
-    assert abs(ref["e_cas_ha"] - res["e_cas_ha"]) < 1e-8
+    assert abs(ref["e_cas_ha"] - res["e_cas_ha"]) < CASSCF_TOL   # another process, another number of threads
     assert res["revision"] == s.revision and "no_coeff" not in res
     st, state = server.get("/api/state")
     assert state["results"]["casscf"]["e_cas_ha"] == res["e_cas_ha"]

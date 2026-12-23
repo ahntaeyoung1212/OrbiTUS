@@ -4,20 +4,11 @@ import { state, set } from '../store.js';
 import { orbView } from '../actions.js';
 import { registerSelfTest } from '../registry.js';
 
-/** Click an SVG element of the level diagram like a mouse (pointerdown + pointerup at its centre). */
-function clickSvg(el) {
-  const svg = el.ownerSVGElement;
-  const r = el.getBoundingClientRect();
-  const o = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, bubbles: true, pointerId: 1, isPrimary: true };
-  svg.dispatchEvent(new PointerEvent('pointerdown', o));
-  svg.dispatchEvent(new PointerEvent('pointerup', o));
-}
-
 registerSelfTest({
   name: 'casscf_ethylene_pick',
   order: 500,
   run: async (T) => {
-    const { $, $$, sleep, waitFor, check, actionButton, runAction, loadExampleViaMenu, waitSettled, setHfSto3g } = T;
+    const { $, $$, sleep, waitFor, check, actionButton, runAction, loadExampleViaMenu, waitSettled, setHfSto3g, clickAt, note } = T;
     await waitSettled();
     await loadExampleViaMenu('C2H4');
     setHfSto3g();
@@ -33,21 +24,30 @@ registerSelfTest({
     const bar = $('#page-levels .cas-pick');
     // the counts of the bar in any language: data-nel, data-ncas, data-ndet of .cas-pick-status
     const count = () => { const d = $('.cas-pick-status', bar).dataset; return `${d.nel},${d.ncas},${d.ndet}`; };
+    // the page scrolls the whole diagram into view (in a small window the bar pushes it below the edge)
+    const where = () => {
+      const a = $('#page-levels .diagram-box').getBoundingClientRect();
+      const b2 = $('#page-levels').getBoundingClientRect();
+      return { text: `diagram ${Math.round(a.top)} to ${Math.round(a.bottom)}, tab ${Math.round(b2.top)} to ${Math.round(b2.bottom)}`,
+        inside: a.top >= b2.top - 1 && a.bottom <= b2.bottom + 1 };
+    };
+    await waitFor(() => where().inside, 3000, 'whole diagram in view').catch((e) => { throw new Error(`${e.message}: ${where().text}`); });
+    note(where().text);
     $('button[data-act="clear"]', bar).click();
     await sleep(80);
     check(count() === '0,0,0', `after clear: ${count()} ${bar.textContent.slice(0, 80)}`);
-    const hit = (i) => $(`#page-levels svg.lvl-svg rect.hit[data-idx="${i}"]`);
-    check(hit(homo) && hit(homo + 1), 'HOMO / LUMO bars not on screen');
-    clickSvg(hit(homo));
+    const hit = (i) => `#page-levels svg.lvl-svg rect.hit[data-idx="${i}"]`;
+    await clickAt(hit(homo));
     await sleep(80);
-    clickSvg(hit(homo + 1));
+    note(`bar after the HOMO: ${count()}`);
+    await clickAt(hit(homo + 1));
+    await sleep(80);
+    note(`bar after the LUMO: ${count()} "${$('.cas-pick-status', bar).textContent}"`);
     await waitFor(() => count().startsWith('2,2,'), 3000, 'CAS(2,2) in the bar');
     check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'two highlighted levels');
     check(count() === '2,2,4' && T.textIs(bar, 'casDet', { n: 4 }), `determinants: ${count()} ${bar.textContent}`);
     // 「形を見る」 shows the HOMO without changing the selection
-    const eye = $(`#page-levels svg.lvl-svg circle.hit-eye[data-idx="${homo}"]`);
-    check(eye, 'no show-shape button');
-    clickSvg(eye);
+    await clickAt(`#page-levels svg.lvl-svg circle.hit-eye[data-idx="${homo}"]`);
     await waitFor(() => state.orbital && state.orbital.index === homo && !orbView.loading, 8000, 'HOMO shown');
     check($$('#page-levels svg.lvl-svg .pick-band').length === 2, 'selection kept after showing the shape');
     const run = $('#page-levels .cas-run');
@@ -56,7 +56,7 @@ registerSelfTest({
     run.click();
     await waitFor(() => state.job && state.job.id !== prev, 8000, 'casscf start');
     const j = state.job;
-    await waitFor(() => j.status !== 'running', 10000, 'casscf finish');
+    await waitFor(() => j.status !== 'running', 40000, 'casscf finish');
     check(j.status === 'done', `casscf ended ${j.status}`);
     await sleep(200);
     const res = state.results.casscf;

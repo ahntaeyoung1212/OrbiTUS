@@ -254,6 +254,66 @@ function setHfSto3g() {
   }
 }
 
+// ---------- clicks at a position ----------
+/** Notes of the running step; they are added to its detail when it fails. */
+let notes = [];
+const note = (text) => { notes.push(String(text)); };
+
+function nameOf(e) {
+  if (!e) return 'nothing (outside the window)';
+  const cls = (e.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean).map((c) => `.${c}`).join('');
+  return `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls}`;
+}
+
+function spot(sel) {
+  const el = $(sel);
+  check(el, `not on screen: ${sel}`);
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  return { el, x, y, top: document.elementFromPoint(x, y) };
+}
+
+/** Close the message that covers a spot, like a student; false if none does. */
+async function closeMessageAt(p) {
+  const msg = p.top && p.top.closest('.toast');
+  if (!msg) return false;
+  $('.x', msg).click();
+  await sleep(50);
+  return true;
+}
+
+/**
+ * Click like a mouse at the centre of the element `sel`, for diagrams that look up the element under the
+ * pointer.  First it closes a message lying on it or scrolls it into view, as a student would; an element
+ * that still cannot be reached with the mouse fails the step.
+ */
+async function clickAt(sel) {
+  let p = spot(sel);
+  for (let k = 0; k < 6 && p.top !== p.el; k++) {
+    note(`${sel} at ${Math.round(p.x)},${Math.round(p.y)} was under ${nameOf(p.top)}`);
+    if (!(await closeMessageAt(p))) {
+      p.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      await sleep(50);
+    }
+    p = spot(sel);
+  }
+  check(p.top === p.el, `${sel} cannot be clicked: ${nameOf(p.top)} is at its place`);
+  note(`clicked ${sel} at ${Math.round(p.x)},${Math.round(p.y)}`);
+  const o = { clientX: p.x, clientY: p.y, button: 0, bubbles: true, pointerId: 1, isPrimary: true };
+  p.el.dispatchEvent(new PointerEvent('pointerdown', o));
+  p.el.dispatchEvent(new PointerEvent('pointerup', o));
+}
+
+/** Where the page stood when a step failed: window, tab, scroll position, messages, notes of the step. */
+function situation() {
+  const page = $(`#page-${state.tab}`);
+  const scroll = page ? `${Math.round(page.scrollTop)} of ${page.scrollHeight - page.clientHeight}` : 'none';
+  const toasts = $$('#toasts .toast').map((e) => squeeze(e.textContent)).join(' / ');
+  return [`window ${window.innerWidth}x${window.innerHeight}`, `tab ${state.tab}, scroll ${scroll}`,
+    toasts ? `messages: ${toasts}` : '', ...notes].filter(Boolean).join('; ').slice(0, 1500);
+}
+
 // ---------- images ----------
 function grab() {
   flushNow(); // the viewer may follow the state through a store listener
@@ -330,6 +390,7 @@ export async function runSelfTest() {
     const errBefore = report.errors.length;
     let ok = false;
     let detail = '';
+    notes = [];
     try {
       const r = await Promise.race([
         fn(),
@@ -343,6 +404,7 @@ export async function runSelfTest() {
       }
     } catch (e) {
       detail = e && e.message ? e.message : String(e);
+      try { detail += ` | ${situation()}`; } catch (err) { /* the first message is what matters */ }
     }
     const s = { name, ok, detail, seconds: Math.round((Date.now() - t0) / 100) / 10 };
     const japanese = takeJapanese();
@@ -359,7 +421,7 @@ export async function runSelfTest() {
   const harness = {
     $, $$, flushNow, sleep, waitFor, check, report, now, markList, pct, T0perf, STEP_TIMEOUT,
     actionButton, tabButton, runAction, openPicker, loadExampleViaMenu, loadExampleViaSearch, waitSettled,
-    setTheory, setHfSto3g, grab, loadImage, pixels, colourStats, imageDiff,
+    setTheory, setHfSto3g, clickAt, note, grab, loadImage, pixels, colourStats, imageDiff,
     LANG, str, textIs, byText, waitText, allowJapanese, japaneseIn,
   };
   // folder names of this computer may be Japanese (the user's name, the folder of the test)

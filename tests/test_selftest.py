@@ -150,3 +150,29 @@ def test_selftest_steps_read_the_dom_through_the_harness():
     for name in ("$", "$$"):
         body = text.split(f"const {name} = (sel, root) => {{", 1)[1]
         assert body.lstrip().startswith("flushNow();")
+
+
+def test_drawings_over_a_level_do_not_take_its_clicks():
+    """The level diagrams look up the element under the mouse: a leader line, the gap arrow and the
+    counters lie over levels and round buttons and must let the mouse through (found on the first Windows run)."""
+    import re
+    css = os.path.join(os.path.dirname(srv.__file__), "web", "css")
+    rules = {}
+    for name in ("app.css", "ligandfield.css", "casscf.css"):
+        with open(os.path.join(css, name), encoding="utf-8") as f:
+            for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)):
+                for s in sel.split(","):
+                    rules[s.strip()] = rules.get(s.strip(), "") + body
+    for sel in (".leader", ".lvl-svg .gap", ".pick-eye-n", ".lf-link", ".lf-off"):
+        assert "pointer-events: none" in rules[sel], sel
+
+
+def test_tests_give_node_a_file_and_not_a_long_command_line():
+    """Windows refuses command lines over 32 767 characters (WinError 206): scripts and data go through files."""
+    import glob
+    import re
+    for path in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py")):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        for call in re.findall(r"subprocess\.(?:run|Popen)\(\[(?:NODE|node|[\"']node[\"'])[^\]]*\]", text):
+            assert not re.search(r"[\"'](-e|--eval|-p)[\"']|json\.dumps", call), f"{os.path.basename(path)}: {call[:80]}"

@@ -163,7 +163,7 @@ def test_ligand_field_warnings_and_cautions(english, unrestricted):
 
 JS = """
 globalThis.ORBITUS_LANG = 'en';
-const dir = process.argv[1];
+const dir = process.argv[2];
 const C = await import(dir + '/casscf-select.js');
 const M = await import(dir + '/ligandfield-math.js');
 const D = await import(dir + '/ligandfield-diagram.js');
@@ -188,8 +188,10 @@ console.log(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node not available")
-def test_page_texts_in_english():
-    r = subprocess.run([NODE, "--input-type=module", "-e", JS, "file://" + JSDIR], capture_output=True, text=True, timeout=60)
+def test_page_texts_in_english(tmp_path):
+    script = tmp_path / "texts.mjs"          # a file: the command line of Windows is limited
+    script.write_text(JS, encoding="utf-8")
+    r = subprocess.run([NODE, str(script), "file://" + JSDIR], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert out[:2] == ["CAS(1 electron, 1 orbital)", "CAS(6 electrons, 6 orbitals)"]

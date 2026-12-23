@@ -167,14 +167,18 @@ def test_sample_search_finds_the_spin_by_word(tmp_path, lang, word):
     script = tmp_path / "search.mjs"
     script.write_text("""
 import { pathToFileURL } from 'node:url';
-const [, , file, lang, examples, word] = process.argv;
+import { readFileSync } from 'node:fs';
+const [, , file, lang, input, word] = process.argv;
 globalThis.ORBITUS_LANG = lang;
 const { filterExamples } = await import(pathToFileURL(file).href);
-const find = (q) => filterExamples(JSON.parse(examples), q).map((e) => e.id);
+const examples = JSON.parse(readFileSync(input, 'utf8'));
+const find = (q) => filterExamples(examples, q).map((e) => e.id);
 console.log(JSON.stringify([find(word), find(`${word} 1`), find('2S = 1')]));
 """, encoding="utf-8")
+    data = tmp_path / "examples.json"        # 35 000 characters: over the limit of a Windows command line (32 767)
+    data.write_text(json.dumps(examples), encoding="utf-8")
     picker = os.path.join(os.path.dirname(options.__file__), "..", "web", "js", "sample-picker.js")
-    r = subprocess.run([NODE, str(script), picker, lang, json.dumps(examples), word], capture_output=True, text=True,
+    r = subprocess.run([NODE, str(script), picker, lang, str(data), word], capture_output=True, text=True,
                        encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     every, one, two_s = json.loads(r.stdout)

@@ -60,7 +60,7 @@ registerSelfTest({
     btn.click();
     await waitFor(() => state.job && state.job.id !== prev, 10000, 'raman start');
     const j = state.job;
-    await waitFor(() => j.status !== 'running', 12000, 'raman finish');
+    await waitFor(() => j.status !== 'running', 40000, 'raman finish'); // the step took 12.4 s on the Windows runner
     check(j.status === 'done', `raman ended ${j.status}`);
     await sleep(300);
     const r = state.results.raman;

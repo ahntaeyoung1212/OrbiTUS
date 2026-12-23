@@ -179,4 +179,11 @@ export function setLevelPicker(p) {
   }
 }
 
+/** Scroll the tab so that the whole diagram is visible: in a short window the picker bar pushes it below the edge. */
+export function revealDiagram() {
+  const page = document.getElementById('page-levels');
+  const below = diagram.box.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom + 8;
+  if (below > 0) page.scrollTop += below;
+}
+
 export function levelPickerActive() { return !!picker; }
