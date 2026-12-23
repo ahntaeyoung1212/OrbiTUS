@@ -1,3 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="306" height="76" viewBox="0 0 306 76" role="img"><title>OrbiTUS · Levels</title>
-<g transform="translate(1 1) scale(0.73)"><path d="M 19 50 L 38 16 H 62 L 81 50 L 62 84 H 38 Z" stroke="#0BAD87" stroke-width="6.3" stroke-linejoin="round" stroke-linecap="round" fill="none"/><path d="M 34 16 H 66 M 34 84 H 66 M 8 50 H 28 M 72 50 H 92" stroke="#103D48" stroke-width="11.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/></g><g transform="translate(88 12)"><g fill="none" stroke="#192B32" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="round"><path d="M 34 26 C 34 38 28.5 46 18.3 46 C 8.1 46 2.5 38 2.5 26 C 2.5 14 8.1 6 18.3 6 C 28.5 6 34 14 34 26 Z"/><path d="M 45 46 L 45 19 M 45.2 29 C 47.2 21.2 52.2 18.6 58.1 19"/><path d="M 66 5 L 66 46 M 66.2 32.7 C 66.2 24.1 70.6 18.8 77.4 18.8 C 84.6 18.8 88.7 24.4 88.7 32.7 C 88.7 41.2 84.6 46.6 77.4 46.6 C 70.6 46.6 66.2 41.2 66.2 32.7 Z"/><path d="M 99 19 L 99 46"/><path d="M 107 7 L 137.6 7 M 122.3 7 L 122.3 46"/><path d="M 146.4 6 L 146.4 31.5 C 146.4 41.3 150.8 46.2 160.1 46.2 C 169.4 46.2 173.8 41.3 173.8 31.5 L 173.8 6"/><path d="M 209.8 12.2 C 206.8 8.2 201.7 6 196.6 6 C 189.3 6 184.6 10.5 184.6 16.3 C 184.6 29.5 210.3 23.1 210.3 36.5 C 210.3 42.8 204.9 46.3 197.7 46.3 C 191.4 46.3 186.1 43.9 182.9 39.7"/></g><circle cx="99" cy="9" r="2.8" fill="#192B32"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="306" height="76" viewBox="0 0 306 76" role="img">
+  <title>OrbiTUS</title>
+  <g transform="translate(1 1) scale(0.73)">
+    <path d="M 19 50 L 38 16 H 62 L 81 50 L 62 84 H 38 Z" stroke="#0BAD87" stroke-width="6.3" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    <path d="M 34 16 H 66 M 34 84 H 66 M 8 50 H 28 M 72 50 H 92" stroke="#103D48" stroke-width="11.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+  </g>
+  <g transform="translate(86 16.85) scale(0.18)" fill-rule="evenodd">
+    <g id="Orbi" fill="#192B32">
+      <path transform="translate(0 0)" d="M112.5 0 C177 0 225 49 225 117.5 C225 185 177 235 112.5 235 C48 235 0 186 0 117.5 C0 49 48 0 112.5 0 Z M112.5 47 C76 47 51 77 51 117.5 C51 157 76 187 112.5 187 C149 187 173.5 157 173.5 117.5 C173.5 77 149 47 112.5 47 Z"/>
+      <path transform="translate(241 0)" d="M0 66 H47 V91 C56 73 71 63 92 63 V110 C63 106 48 120 48 150 V230 H0 Z"/>
+      <path transform="translate(350 0)" d="M0 5 H48 V84 C59 70 75 63 95 63 C140 63 173 99 173 148 C173 197 141 234 95 234 C74 234 58 226 47 212 V230 H0 Z M86 106 C63 106 47 124 47 148 C47 173 63 191 86 191 C109 191 125 173 125 148 C125 124 109 106 86 106 Z"/>
+      <path transform="translate(541 0)" d="M3 66 H51 V230 H3 Z M27 -4 C42 -4 54 7 54 22 C54 37 42 48 27 48 C12 48 0 37 0 22 C0 7 12 -4 27 -4 Z"/>
+    </g>
+    <g id="TUS" fill="#0BAD87">
+      <path transform="translate(610 0)" d="M0 5 H184 V52 H118 V230 H66 V52 H0 Z"/>
+      <path transform="translate(810 0)" d="M0 5 H52 V135 C52 169 68 187 98 187 C128 187 144 169 144 135 V5 H196 V137 C196 199 158 235 98 235 C38 235 0 199 0 137 Z"/>
+      <path transform="translate(1021 0)" d="M164 35 L135 71 C120 56 101 46 81 46 C64 46 54 54 54 65 C54 78 68 82 98 91 C146 105 170 124 170 163 C170 208 135 235 84 235 C50 235 19 222 -3 198 L28 161 C44 179 65 190 88 190 C108 190 119 182 119 170 C119 157 106 152 75 143 C30 130 3 114 3 72 C3 30 37 0 84 0 C117 0 145 13 164 35 Z"/>
+    </g>
+  </g>
 </svg>
