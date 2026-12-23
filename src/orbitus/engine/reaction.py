@@ -670,6 +670,29 @@ def _internal_candidates(symbols, Xts, bonds):
     return sorted(angles), sorted(dihedrals)
 
 
+def downhill_frames(e_start, frames, converged):
+    """Frames of the optimisation that finishes a stalled IRC side, as they enter the path.
+
+    An ordinary optimisation is free to step uphill on its way to the minimum. On Windows such a frame was
+    once 0.056 Ha above the transition state (HCN <-> HNC in water) and appeared as a point of the path.
+    The path therefore keeps only the frames (X, E) that lie below the frame kept before them, starting
+    from ``e_start`` (the last IRC frame). If the optimisation converged, its last frame is the end of the
+    side and is always kept; frames kept before it that are not above it are dropped.
+    """
+    seq = [(X, float(e)) for X, e in frames]
+    body = seq[:-1] if (converged and seq) else seq
+    kept, ref = [], float(e_start)
+    for X, e in body:
+        if e < ref - 1e-9:
+            kept.append((X, e))
+            ref = e
+    if converged and seq:
+        while kept and kept[-1][1] <= seq[-1][1]:
+            kept.pop()
+        kept.append(seq[-1])
+    return kept
+
+
 def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=0.1, emit=_noop):
     """IRC from a TS (``coords`` = the working geometry), one geomeTRIC run per direction.
 
@@ -793,7 +816,8 @@ def irc(symbols, coords, settings, hessian=None, mode=None, max_steps=150, step=
                 p2, inf2 = None, {"converged": False, "error": f"{exc.message} {exc.detail or ''}"}
             n_grad += len(ocalls)
             if p2 is not None and len(getattr(p2, "xyzs", [])) >= 2:
-                for X2, e2 in zip(p2.xyzs[1:], p2.qm_energies[1:]):
+                for X2, e2 in downhill_frames(en[-1], list(zip(p2.xyzs[1:], p2.qm_energies[1:])),
+                                              bool(inf2.get("converged"))):
                     fr.append(np.asarray(X2, float))
                     en.append(float(e2))
                     flags.append(True)

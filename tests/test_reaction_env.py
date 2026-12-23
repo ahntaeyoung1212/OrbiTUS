@@ -311,3 +311,20 @@ def test_http_ts_frequencies_are_the_vibration_result(server):
     assert r["results"]["vibration"]["revision"] == rev and r["results"]["raman"]["revision"] == rev
     st, th = server.get("/api/thermo")
     assert st == 200 and th["n_imaginary"] == 1, th
+
+
+def test_finishing_optimisation_enters_the_path_downhill_only():
+    """Energies of the Windows runner (Windows diagnostics, 40 repeats, repeats 10 and 37): the optimisation
+    that finished the stalled side stepped 0.136 Ha uphill, to 0.056 Ha above the TS (-91.570111 Ha)."""
+    e_last_irc = -91.587995
+    e = [-91.614006, -91.650549, -91.514192, -91.619974, -91.664805, -91.665223, -91.652714, -91.680100, -91.680953]
+    kept = reaction.downhill_frames(e_last_irc, [(i, x) for i, x in enumerate(e)], True)
+    assert [i for i, _ in kept] == [0, 1, 4, 5, 7, 8]
+    assert all(b < a for a, b in zip([e_last_irc] + [x for _, x in kept], [x for _, x in kept]))
+    # the end of a converged optimisation is always kept, and nothing kept before it lies below it
+    kept = reaction.downhill_frames(-1.0, [("a", -1.2), ("b", -1.5), ("c", -1.4)], True)
+    assert kept == [("a", -1.2), ("c", -1.4)]
+    # not converged: downhill frames only, no frame is forced in
+    assert reaction.downhill_frames(-1.0, [("a", -1.2), ("b", -0.9), ("c", -1.1)], False) == [("a", -1.2)]
+    assert reaction.downhill_frames(-1.0, [], True) == []
+

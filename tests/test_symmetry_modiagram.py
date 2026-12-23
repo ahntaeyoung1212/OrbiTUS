@@ -49,7 +49,9 @@ def test_no_other_sample_is_refused():
     assert sorted(refused) == ["CoNH36_3plus", "FeH2O6_2plus"]
 
 
-NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+# The sign belongs to the number: a value printed with an explicit sign came out as "+0.0000" in one run and as
+# "-0.0000" in the other on the Windows runner (C6H6, "S c_R = ..."), and the text around the numbers differed.
+NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
 def _same_text(a, b):
