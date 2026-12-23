@@ -241,8 +241,19 @@ def test_degenerate_start_set_rotated(ch4_corr):
     C0 = orbpath.unmix_start(La, C, Lb, blocks)
     O = (orbpath.atom_basis(p0, p1, C0)[:, blocks[0]].T @ Lb) ** 2
     assert np.all(O.max(axis=1) > 0.95)                    # each member has one clear successor
-    # without the rotation the members of the set are mixed over several successors
-    assert not np.all((La[:, blocks[0]].T @ Lb).__pow__(2).max(axis=1) > 0.95)
+    # A degenerate set leaves the eigensolver in an arbitrary rotation. "The raw set is mixed over several
+    # successors" is therefore not a fact to assert: on the Windows runner it once came out almost aligned
+    # (0.952, 0.956, 0.995). Mix the set on purpose (45 degrees about two axes), then un-mix it.
+    b = blocks[0]
+    c = np.sqrt(0.5)
+    R = np.array([[c, -c, 0], [c, c, 0], [0, 0, 1]]) @ np.array([[1, 0, 0], [0, c, -c], [0, c, c]])
+    Cm = C0.copy()
+    Cm[:, b] = C0[:, b] @ R
+    Lm = orbpath.atom_basis(p0, p1, Cm)
+    assert not np.all(((Lm[:, b].T @ Lb) ** 2).max(axis=1) > 0.95)      # mixed: no clear successors
+    C1 = orbpath.unmix_start(Lm, Cm, Lb, blocks)
+    O1 = (orbpath.atom_basis(p0, p1, C1)[:, b].T @ Lb) ** 2
+    assert np.all(O1.max(axis=1) > 0.95)                               # the rotation is undone
     # the rotated set spans the same space (orthonormal in the AO metric)
     S0 = p0["mol"].intor_symmetric("int1e_ovlp")
     assert np.allclose(C0.T @ S0 @ C0, np.eye(C0.shape[1]), atol=1e-10)

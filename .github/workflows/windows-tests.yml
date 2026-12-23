@@ -1,0 +1,66 @@
+# The test suite on Windows runners, four times in parallel (started by hand; builds nothing,
+# releases nothing). In the first three runs of "Build Windows" for 0.3.0 the suite failed in a
+# different test each time: tests that depended on the arbitrary rotation of degenerate orbitals,
+# or on rounding that changes with the timing of the threads. Four runs at once show such tests
+# sooner than one run of the whole build.
+# Artifacts: windows-pytest-1 ... windows-pytest-4 (pytest.xml of each run).
+name: Windows tests (repeated)
+
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "Extra pytest arguments, separated by spaces (for example: tests/test_reaction_env.py)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4]
+    runs-on: windows-latest          # x64
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUTF8: "1"                # as in "Build Windows"
+      ORBITUS_NO_OPEN: "1"
+      TEST_OUT: ${{ github.workspace }}\test-out
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: packaging/requirements-windows.txt
+
+      - name: Create .venv and install the pinned dependencies
+        timeout-minutes: 20
+        run: ./packaging/build_windows.ps1 -InstallOnly -Python (Get-Command python).Source
+
+      - name: Tests (pytest)
+        env:
+          PYTEST_ARGS: ${{ inputs.args }}
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:TEST_OUT | Out-Null
+          $extra = @()
+          if ($env:PYTEST_ARGS) { $extra = $env:PYTEST_ARGS -split ' ' | Where-Object { $_ } }
+          & .\.venv\Scripts\python.exe -m pytest -q -ra --junitxml="$env:TEST_OUT\pytest.xml" @extra
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-pytest-${{ matrix.run }}
+          path: ${{ env.TEST_OUT }}
+          if-no-files-found: warn
